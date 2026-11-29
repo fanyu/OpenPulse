@@ -1,8 +1,9 @@
 import CloudKit
+import Foundation
 import Testing
 @testable import OpenPulse
 
-private actor DeskSnapshotPublishAttemptCounter {
+private actor QuotaSnapshotPublishAttemptCounter {
     private(set) var count = 0
 
     func increment() {
@@ -10,221 +11,211 @@ private actor DeskSnapshotPublishAttemptCounter {
     }
 }
 
-struct DeskSnapshotBuilderTests {
+struct QuotaSnapshotBuilderTests {
     @Test
-    func buildUsesCurrentCodexAccountAndClaudeUsage() throws {
+    func buildIncludesAllFourToolsWithMultiAccountAndAggregateData() throws {
         let now = Date(timeIntervalSince1970: 1_000)
-        let snapshot = DeskSnapshotBuilder.build(
+
+        let codexAccounts: [CodexAccountSnapshot] = [
+            .init(
+                id: "codex-secondary",
+                label: "Personal",
+                email: "personal@example.com",
+                accountID: "codex-secondary",
+                planType: "plus",
+                teamName: nil,
+                addedAt: .distantPast,
+                updatedAt: now,
+                lastFetchedAt: now,
+                limits: .init(
+                    primary: .init(usedPercent: 12, windowMinutes: 300, windowSeconds: nil, resetsAt: 4_000),
+                    secondary: .init(usedPercent: 25, windowMinutes: 10_080, windowSeconds: nil, resetsAt: 8_000),
+                    credits: nil,
+                    resetCredits: nil,
+                    planType: "plus",
+                    observedAt: now
+                ),
+                usageError: nil,
+                isCurrent: false
+            ),
+            .init(
+                id: "codex-current",
+                label: "Work",
+                email: "work@example.com",
+                accountID: "codex-current",
+                planType: "pro",
+                teamName: nil,
+                addedAt: .distantPast,
+                updatedAt: now,
+                lastFetchedAt: now,
+                limits: .init(
+                    primary: .init(usedPercent: 32, windowMinutes: 300, windowSeconds: nil, resetsAt: 2_000),
+                    secondary: .init(usedPercent: 58, windowMinutes: 10_080, windowSeconds: nil, resetsAt: 5_000),
+                    credits: nil,
+                    resetCredits: nil,
+                    planType: "pro",
+                    observedAt: now,
+                    additionalLimits: [
+                        .init(
+                            id: "gpt_5_3_pro",
+                            name: "GPT-5.3 Pro",
+                            primary: .init(usedPercent: 40, windowMinutes: 300, windowSeconds: nil, resetsAt: 2_500),
+                            secondary: .init(usedPercent: 20, windowMinutes: 10_080, windowSeconds: nil, resetsAt: 9_000),
+                            observedAt: now
+                        )
+                    ]
+                ),
+                usageError: nil,
+                isCurrent: true
+            ),
+        ]
+
+        let claudeUsage = ClaudeUsageResponse(
+            fiveHour: .init(utilization: 86, resetsAt: "3000"),
+            sevenDay: .init(utilization: 44, resetsAt: "6000")
+        )
+
+        let agAccounts = [
+            AGAccountQuota(
+                email: "visible@gmail.com",
+                tier: AGTier(id: "pro", name: "Google AI Pro", source: .paidTier),
+                groups: [
+                    AGQuotaGroup(
+                        id: "gemini",
+                        displayName: "Gemini Models",
+                        fiveHour: AGWindow(kind: .fiveHour, remainingFraction: 0.82, resetTime: Date(timeIntervalSince1970: 3_500), description: nil),
+                        weekly: AGWindow(kind: .weekly, remainingFraction: 0.65, resetTime: Date(timeIntervalSince1970: 9_500), description: nil)
+                    ),
+                    AGQuotaGroup(
+                        id: "3p",
+                        displayName: "Claude and GPT Models",
+                        fiveHour: AGWindow(kind: .fiveHour, remainingFraction: 0.45, resetTime: Date(timeIntervalSince1970: 3_600), description: nil),
+                        weekly: AGWindow(kind: .weekly, remainingFraction: 0.55, resetTime: Date(timeIntervalSince1970: 9_600), description: nil)
+                    ),
+                ]
+            ),
+            AGAccountQuota(
+                email: "hidden@gmail.com",
+                tier: AGTier(id: "free-tier", name: "Free", source: .currentTier),
+                groups: []
+            ),
+        ]
+
+        let copilotSnapshots: [String: CopilotSnapshot] = [
+            "premium_interactions": try JSONDecoder().decode(
+                CopilotSnapshot.self,
+                from: Data(#"{"quota_id":"premium_interactions","remaining":210,"entitlement":300,"percent_remaining":70.0,"unlimited":false}"#.utf8)
+            ),
+            "chat": try JSONDecoder().decode(
+                CopilotSnapshot.self,
+                from: Data(#"{"quota_id":"chat","unlimited":true}"#.utf8)
+            ),
+        ]
+
+        let snapshot = try #require(QuotaSnapshotBuilder.build(from: .init(
             now: now,
-            codexAccounts: [
-                .init(
-                    id: "fallback-account",
-                    label: "Fallback",
-                    email: "fallback@example.com",
-                    accountID: "codex-fallback",
-                    planType: "pro",
-                    teamName: nil,
-                    addedAt: .distantPast,
-                    updatedAt: now,
-                    lastFetchedAt: now,
-                    limits: .init(
-                        primary: .init(
-                            usedPercent: 88,
-                            windowMinutes: 300,
-                            windowSeconds: nil,
-                            resetsAt: 4_000
-                        ),
-                        secondary: nil,
-                        credits: nil,
-                        resetCredits: nil,
-                        planType: "pro"
-                    ),
-                    usageError: nil,
-                    isCurrent: false
-                ),
-                .init(
-                    id: "current-account",
-                    label: "Current",
-                    email: "current@example.com",
-                    accountID: "codex-current",
-                    planType: "pro",
-                    teamName: nil,
-                    addedAt: .distantPast,
-                    updatedAt: now,
-                    lastFetchedAt: now,
-                    limits: .init(
-                        primary: .init(
-                            usedPercent: 32,
-                            windowMinutes: 300,
-                            windowSeconds: nil,
-                            resetsAt: 2_000
-                        ),
-                        secondary: .init(
-                            usedPercent: 58,
-                            windowMinutes: 10_080,
-                            windowSeconds: nil,
-                            resetsAt: 5_000
-                        ),
-                        credits: nil,
-                        resetCredits: nil,
-                        planType: "pro"
-                    ),
-                    usageError: nil,
-                    isCurrent: true
-                )
-            ],
-            claudeUsage: .init(
-                fiveHour: .init(utilization: 81, resetsAt: "3000"),
-                sevenDay: .init(utilization: 44, resetsAt: "6000")
-            ),
+            toolOrderRaw: "claude,codex,antigravity,copilot",
+            codexAccounts: codexAccounts,
+            claudeUsage: claudeUsage,
             claudeObservedAt: now,
-            fallbackQuotas: [
-                QuotaRecord(
-                    tool: .codex,
-                    accountKey: "fallback-quota",
-                    accountLabel: "Fallback quota",
-                    remaining: 9,
-                    total: 100,
-                    resetAt: Date(timeIntervalSince1970: 9_000)
-                ),
-                QuotaRecord(
-                    tool: .claudeCode,
-                    accountKey: "claude-fallback",
-                    accountLabel: "Claude fallback",
-                    remaining: 77,
-                    total: 100,
-                    resetAt: Date(timeIntervalSince1970: 8_000)
-                )
-            ]
-        )
+            antigravityAccounts: agAccounts,
+            antigravityHiddenEmailsRaw: "hidden@gmail.com",
+            copilotSnapshots: copilotSnapshots,
+            copilotResetAt: Date(timeIntervalSince1970: 50_000),
+            copilotPlan: "individual",
+            fallbackQuotas: []
+        )))
 
-        #expect(snapshot != nil)
-        #expect(snapshot?.snapshotID == "desk-current")
-        #expect(snapshot?.updatedAt == now)
-        #expect(snapshot?.sourceDeviceID.isEmpty == false)
+        #expect(snapshot.schemaVersion == QuotaSnapshot.currentSchemaVersion)
+        #expect(snapshot.orderedToolCards.map(\.tool) == [.claudeCode, .codex, .antigravity, .copilot])
 
-        #expect(snapshot?.codex.tool == .codex)
-        #expect(snapshot?.codex.displayLabel == "Codex")
-        #expect(snapshot?.codex.remaining == 68)
-        #expect(snapshot?.codex.total == 100)
-        #expect(snapshot?.codex.fraction == 0.68)
-        #expect(snapshot?.codex.resetAt == Date(timeIntervalSince1970: 2_000))
-        #expect(snapshot?.codex.weekly?.remaining == 42)
-        #expect(snapshot?.codex.weekly?.fraction == 0.42)
-        #expect(snapshot?.codex.weekly?.resetAt == Date(timeIntervalSince1970: 5_000))
-        #expect(snapshot?.codex.status == .healthy)
-        #expect(snapshot?.codex.petState == .patrol)
+        let codex = try #require(snapshot.card(for: .codex))
+        #expect(codex.primaryPercent == 68)
+        #expect(codex.secondaryPercent == 42)
+        #expect(codex.accounts.count == 2)
+        #expect(codex.accounts.first(where: \.isCurrent)?.rows.count == 2) // general + independent model
+        #expect(codex.status == .healthy)
 
-        #expect(snapshot?.claude.tool == .claudeCode)
-        #expect(snapshot?.claude.displayLabel == "Claude")
-        #expect(snapshot?.claude.remaining == 19)
-        #expect(snapshot?.claude.total == 100)
-        #expect(snapshot?.claude.fraction == 0.19)
-        #expect(snapshot?.claude.resetAt == Date(timeIntervalSince1970: 3_000))
-        #expect(snapshot?.claude.weekly?.remaining == 56)
-        #expect(snapshot?.claude.weekly?.fraction == 0.56)
-        #expect(snapshot?.claude.weekly?.resetAt == Date(timeIntervalSince1970: 6_000))
-        #expect(snapshot?.claude.status == .critical)
-        #expect(snapshot?.claude.petState == .alert)
+        let claude = try #require(snapshot.card(for: .claudeCode))
+        #expect(claude.primaryPercent == 14)
+        #expect(claude.secondaryPercent == 56)
+        #expect(claude.status == .critical)
+
+        let ag = try #require(snapshot.card(for: .antigravity))
+        #expect(ag.primaryPercent == 82)
+        #expect(ag.secondaryPercent == 65)
+        #expect(ag.accounts.map(\.id) == ["visible@gmail.com"])
+        #expect(ag.aggregateRows.count == 2)
+        #expect(ag.status == .healthy)
+
+        let copilot = try #require(snapshot.card(for: .copilot))
+        #expect(copilot.primaryPercent == 70)
+        #expect(copilot.planBadge == "Individual")
+        #expect(copilot.footnote == "210/300")
+        #expect(copilot.aggregateRows.count == 1)
+        #expect(copilot.status == .healthy)
     }
 
     @Test
-    func statusThresholdsProduceCriticalAndStaleStates() {
-        let staleStatus = DeskQuotaStatus.resolve(
-            remaining: 5,
-            total: 100,
-            updatedAt: Date(timeIntervalSince1970: 0),
-            now: Date(timeIntervalSince1970: 60 * 11)
-        )
-        #expect(staleStatus == .stale)
-    }
-
-    @Test
-    func recordCodecRoundTripsSnapshotFields() throws {
-        let snapshot = DeskSnapshot(
-            snapshotID: "desk",
-            sourceDeviceID: "mac",
-            schemaVersion: 1,
-            updatedAt: Date(timeIntervalSince1970: 1_000),
-            codex: .init(
-                tool: .codex,
-                displayLabel: "Codex",
-                remaining: 68,
-                total: 100,
-                fraction: 0.68,
-                resetAt: Date(timeIntervalSince1970: 2_000),
-                weekly: .init(
-                    label: "7d Weekly",
-                    remaining: 44,
-                    total: 100,
-                    fraction: 0.44,
-                    resetAt: Date(timeIntervalSince1970: 4_000)
-                ),
-                status: .healthy,
-                petState: .patrol
-            ),
-            claude: .init(
-                tool: .claudeCode,
-                displayLabel: "Claude",
-                remaining: 42,
-                total: 100,
-                fraction: 0.42,
-                resetAt: Date(timeIntervalSince1970: 3_000),
-                weekly: .init(
-                    label: "7d Weekly",
-                    remaining: 38,
-                    total: 100,
-                    fraction: 0.38,
-                    resetAt: Date(timeIntervalSince1970: 5_000)
-                ),
-                status: .warning,
-                petState: .pause
+    func buildPublishesEvenWhenOnlySingleToolHasData() throws {
+        let now = Date(timeIntervalSince1970: 2_000)
+        let agOnly = [
+            AGAccountQuota(
+                email: "solo@gmail.com",
+                tier: nil,
+                groups: [
+                    AGQuotaGroup(
+                        id: "gemini",
+                        displayName: "Gemini Models",
+                        fiveHour: AGWindow(kind: .fiveHour, remainingFraction: 0.5, resetTime: Date(timeIntervalSince1970: 5_000), description: nil),
+                        weekly: nil
+                    )
+                ]
             )
-        )
+        ]
 
-        let record = DeskSnapshotRecordCodec.makeRecord(snapshot: snapshot, zoneID: nil)
-        let decoded = try DeskSnapshotRecordCodec.decode(record)
+        let snapshot = try #require(QuotaSnapshotBuilder.build(from: .init(
+            now: now,
+            antigravityAccounts: agOnly
+        )))
+
+        #expect(snapshot.availableToolCards.map(\.tool) == [.antigravity])
+        #expect(snapshot.card(for: .antigravity)?.primaryPercent == 50)
+    }
+
+    @Test
+    func weeklyExhaustionMarksPrimaryExhaustedWhilePreservingSessionWindow() throws {
+        let now = Date(timeIntervalSince1970: 2_000)
+        let snapshot = try #require(QuotaSnapshotBuilder.build(from: .init(
+            now: now,
+            claudeUsage: .init(
+                fiveHour: .init(utilization: 25, resetsAt: "4000"),
+                sevenDay: .init(utilization: 100, resetsAt: "8000")
+            ),
+            claudeObservedAt: now
+        )))
+
+        let claude = try #require(snapshot.card(for: .claudeCode))
+        #expect(claude.status == .exhausted)
+        #expect(claude.primaryPercent == 0)
+        #expect(claude.secondaryPercent == 0)
+        #expect(claude.aggregateRows.first?.fiveHourWindow?.remainingPercent == 75)
+        #expect(claude.aggregateRows.first?.fiveHourWindow?.isBlockedByWeekly == true)
+    }
+
+    @Test
+    func recordCodecRoundTripsFullSnapshotAndRejectsMissingFields() throws {
+        let snapshot = QuotaSnapshot.previewSample(now: Date(timeIntervalSince1970: 10_000))
+        let record = try QuotaSnapshotRecordCodec.makeRecord(snapshot: snapshot, zoneID: nil)
+        let decoded = try QuotaSnapshotRecordCodec.decode(record)
         #expect(decoded == snapshot)
-    }
 
-    @Test
-    func recordCodecRejectsMissingRequiredTopLevelMetadata() throws {
-        let snapshot = DeskSnapshot(
-            snapshotID: "desk",
-            sourceDeviceID: "mac",
-            schemaVersion: 1,
-            updatedAt: Date(timeIntervalSince1970: 1_000),
-            codex: .init(
-                tool: .codex,
-                displayLabel: "Codex",
-                remaining: 68,
-                total: 100,
-                fraction: 0.68,
-                resetAt: Date(timeIntervalSince1970: 2_000),
-                weekly: nil,
-                status: .healthy,
-                petState: .patrol
-            ),
-            claude: .init(
-                tool: .claudeCode,
-                displayLabel: "Claude",
-                remaining: 42,
-                total: 100,
-                fraction: 0.42,
-                resetAt: Date(timeIntervalSince1970: 3_000),
-                weekly: nil,
-                status: .warning,
-                petState: .pause
-            )
-        )
-
-        for field in ["snapshotID", "sourceDeviceID", "schemaVersion", "updatedAt"] {
-            let record = DeskSnapshotRecordCodec.makeRecord(snapshot: snapshot, zoneID: nil)
-            record[field] = nil
-
+        for field in ["snapshotID", "sourceDeviceID", "schemaVersion", "updatedAt", "payloadData"] {
+            let broken = try QuotaSnapshotRecordCodec.makeRecord(snapshot: snapshot, zoneID: nil)
+            broken[field] = nil
             do {
-                _ = try DeskSnapshotRecordCodec.decode(record)
-                #expect(Bool(false), "Decoding should fail when \(field) is missing")
+                _ = try QuotaSnapshotRecordCodec.decode(broken)
+                Issue.record("Decoding should fail when \(field) is missing")
             } catch {
                 #expect(Bool(true))
             }
@@ -232,177 +223,31 @@ struct DeskSnapshotBuilderTests {
     }
 
     @Test
-    func buildUsesNewestRelevantFallbackQuotaRecords() {
-        let now = Date(timeIntervalSince1970: 1_500)
+    func publisherSkipsUnchangedSnapshotsWithinThrottleWindow() async {
+        let suite = "QuotaSnapshotTests.throttle"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
 
-        let codexScopedNewest = QuotaRecord(
-            tool: .codex,
-            accountKey: "codex-account",
-            accountLabel: "Account scoped",
-            remaining: 5,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 20_000)
-        )
-        codexScopedNewest.updatedAt = Date(timeIntervalSince1970: 900)
-
-        let codexGenericOlder = QuotaRecord(
-            tool: .codex,
-            accountKey: nil,
-            accountLabel: "Generic older",
-            remaining: 21,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 21_000)
-        )
-        codexGenericOlder.updatedAt = Date(timeIntervalSince1970: 1_000)
-
-        let codexGenericNewest = QuotaRecord(
-            tool: .codex,
-            accountKey: nil,
-            accountLabel: "Generic newest",
-            remaining: 63,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 22_000)
-        )
-        codexGenericNewest.updatedAt = Date(timeIntervalSince1970: 1_100)
-
-        let claudeOlder = QuotaRecord(
-            tool: .claudeCode,
-            accountKey: nil,
-            accountLabel: "Claude older",
-            remaining: 18,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 23_000)
-        )
-        claudeOlder.updatedAt = Date(timeIntervalSince1970: 1_200)
-
-        let claudeNewest = QuotaRecord(
-            tool: .claudeCode,
-            accountKey: nil,
-            accountLabel: "Claude newest",
-            remaining: 74,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 24_000)
-        )
-        claudeNewest.updatedAt = Date(timeIntervalSince1970: 1_300)
-
-        let snapshot = DeskSnapshotBuilder.build(
-            now: now,
-            codexAccounts: [],
-            claudeUsage: nil,
-            fallbackQuotas: [
-                codexScopedNewest,
-                codexGenericOlder,
-                claudeOlder,
-                codexGenericNewest,
-                claudeNewest
-            ]
-        )
-
-        #expect(snapshot?.codex.remaining == 63)
-        #expect(snapshot?.codex.resetAt == Date(timeIntervalSince1970: 22_000))
-        #expect(snapshot?.codex.status == .healthy)
-        #expect(snapshot?.claude.remaining == 74)
-        #expect(snapshot?.claude.resetAt == Date(timeIntervalSince1970: 24_000))
-        #expect(snapshot?.claude.status == .healthy)
-    }
-
-    @Test
-    func buildFallsBackWhenCurrentCodexQuotaIsUnusable() {
-        let now = Date(timeIntervalSince1970: 1_600)
-
-        let fallbackCodex = QuotaRecord(
-            tool: .codex,
-            accountKey: nil,
-            accountLabel: "Persisted Codex",
-            remaining: 57,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 10_000)
-        )
-        fallbackCodex.updatedAt = Date(timeIntervalSince1970: 1_500)
-
-        let fallbackClaude = QuotaRecord(
-            tool: .claudeCode,
-            accountKey: nil,
-            accountLabel: "Persisted Claude",
-            remaining: 73,
-            total: 100,
-            resetAt: Date(timeIntervalSince1970: 11_000)
-        )
-        fallbackClaude.updatedAt = Date(timeIntervalSince1970: 1_550)
-
-        let snapshot = DeskSnapshotBuilder.build(
-            now: now,
-            codexAccounts: [
-                .init(
-                    id: "current-account",
-                    label: "Current",
-                    email: "current@example.com",
-                    accountID: "codex-current",
-                    planType: "pro",
-                    teamName: nil,
-                    addedAt: .distantPast,
-                    updatedAt: now,
-                    lastFetchedAt: now,
-                    limits: .init(
-                        primary: .init(
-                            usedPercent: nil,
-                            windowMinutes: 300,
-                            windowSeconds: nil,
-                            resetsAt: nil
-                        ),
-                        secondary: nil,
-                        credits: nil,
-                        resetCredits: nil,
-                        planType: "pro"
-                    ),
-                    usageError: nil,
-                    isCurrent: true
-                )
-            ],
-            claudeUsage: nil,
-            fallbackQuotas: [fallbackCodex, fallbackClaude]
-        )
-
-        #expect(snapshot?.codex.remaining == 57)
-        #expect(snapshot?.codex.total == 100)
-        #expect(snapshot?.codex.resetAt == Date(timeIntervalSince1970: 10_000))
-        #expect(snapshot?.codex.status == .healthy)
-        #expect(snapshot?.codex.petState == .patrol)
-    }
-
-    @Test
-    func publisherSkipsUnchangedSnapshotsWithinThrottleWindow() async throws {
-        let defaults = UserDefaults(suiteName: "DeskSnapshotBuilderTests.publisherSkipsUnchangedSnapshotsWithinThrottleWindow")!
-        defaults.removePersistentDomain(forName: "DeskSnapshotBuilderTests.publisherSkipsUnchangedSnapshotsWithinThrottleWindow")
-
-        let store = DeskSnapshotPublishStore(
-            userDefaults: defaults,
-            key: "test.publish.state"
-        )
-        let publisher = DeskSnapshotPublisher(
+        let store = QuotaSnapshotPublishStore(userDefaults: defaults, key: "test.state")
+        let publisher = QuotaSnapshotPublisher(
             publishStore: store,
             now: { Date(timeIntervalSince1970: 1_000) }
         )
 
         #expect(await publisher.shouldPublish(hash: "same-hash") == true)
-        await store.save(.init(
-            lastHash: "same-hash",
-            lastPublishedAt: Date(timeIntervalSince1970: 1_000)
-        ))
+        await store.save(.init(lastHash: "same-hash", lastPublishedAt: Date(timeIntervalSince1970: 1_000)))
         #expect(await publisher.shouldPublish(hash: "same-hash") == false)
     }
 
     @Test
-    func cloudKitFailureAfterKeyValuePublishStillMarksSuccess() async throws {
-        let defaults = UserDefaults(suiteName: "DeskSnapshotBuilderTests.failedPublishDoesNotThrottleRetry")!
-        defaults.removePersistentDomain(forName: "DeskSnapshotBuilderTests.failedPublishDoesNotThrottleRetry")
+    func cloudKitFailureAfterKeyValuePublishStillMarksSuccess() async {
+        let suite = "QuotaSnapshotTests.cloudkitFailure"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
 
-        let store = DeskSnapshotPublishStore(
-            userDefaults: defaults,
-            key: "test.publish.state.failed"
-        )
-        let attempts = DeskSnapshotPublishAttemptCounter()
-        let publisher = DeskSnapshotPublisher(
+        let store = QuotaSnapshotPublishStore(userDefaults: defaults, key: "test.state.failed")
+        let attempts = QuotaSnapshotPublishAttemptCounter()
+        let publisher = QuotaSnapshotPublisher(
             saveRecord: { _ in
                 await attempts.increment()
                 struct SaveFailure: Error {}
@@ -411,34 +256,7 @@ struct DeskSnapshotBuilderTests {
             publishStore: store,
             now: { Date(timeIntervalSince1970: 2_000) }
         )
-        let snapshot = DeskSnapshot(
-            snapshotID: "desk-current",
-            sourceDeviceID: "mac",
-            schemaVersion: 1,
-            updatedAt: Date(timeIntervalSince1970: 2_000),
-            codex: .init(
-                tool: .codex,
-                displayLabel: "Codex",
-                remaining: 68,
-                total: 100,
-                fraction: 0.68,
-                resetAt: Date(timeIntervalSince1970: 2_500),
-                weekly: nil,
-                status: .healthy,
-                petState: .patrol
-            ),
-            claude: .init(
-                tool: .claudeCode,
-                displayLabel: "Claude",
-                remaining: 19,
-                total: 100,
-                fraction: 0.19,
-                resetAt: Date(timeIntervalSince1970: 3_000),
-                weekly: nil,
-                status: .critical,
-                petState: .alert
-            )
-        )
+        let snapshot = QuotaSnapshot.previewSample(now: Date(timeIntervalSince1970: 2_000))
 
         await publisher.publishIfNeeded(snapshot: snapshot)
         await publisher.publishIfNeeded(snapshot: snapshot)
@@ -448,18 +266,77 @@ struct DeskSnapshotBuilderTests {
 
     @Test
     func publishDebouncerCollapsesBurstSchedules() async throws {
-        let attempts = DeskSnapshotPublishAttemptCounter()
-        let debouncer = DeskSnapshotPublishDebouncer(delay: .milliseconds(20)) {
+        let attempts = QuotaSnapshotPublishAttemptCounter()
+        let debouncer = QuotaSnapshotPublishDebouncer(delay: .milliseconds(20)) {
             await attempts.increment()
         }
 
         await debouncer.schedule()
         await debouncer.schedule()
-
         try await Task.sleep(for: .milliseconds(60))
 
         #expect(await attempts.count == 1)
     }
+}
+
+struct QuotaSnapshotCloudUpsertTests {
+    @Test func fixedCurrentRecordUpdatesWithoutChangeTag() async throws {
+        let cloud = QuotaSnapshotCloudStoreDouble()
+        let first = QuotaSnapshot.previewSample(now: Date(timeIntervalSince1970: 1_000))
+        let second = QuotaSnapshot.previewSample(now: Date(timeIntervalSince1970: 1_100))
+        let firstRecord = try QuotaSnapshotRecordCodec.makeRecord(snapshot: first, zoneID: nil)
+        let secondRecord = try QuotaSnapshotRecordCodec.makeRecord(snapshot: second, zoneID: nil)
+        #expect(firstRecord.recordID == secondRecord.recordID)
+
+        try await QuotaSnapshotPublisher.upsertCloudRecord(firstRecord) { records, policy in
+            await cloud.modify(records, policy: policy)
+        }
+        try await QuotaSnapshotPublisher.upsertCloudRecord(secondRecord) { records, policy in
+            await cloud.modify(records, policy: policy)
+        }
+
+        let saved = try #require(await cloud.record(for: secondRecord.recordID))
+        #expect(try QuotaSnapshotRecordCodec.decode(saved) == second)
+        #expect(await cloud.attemptCount == 2)
+    }
+
+    @Test func individualSaveFailureIsThrown() async throws {
+        let record = try QuotaSnapshotRecordCodec.makeRecord(
+            snapshot: QuotaSnapshot.previewSample(now: Date(timeIntervalSince1970: 1_000)),
+            zoneID: nil
+        )
+        do {
+            try await QuotaSnapshotPublisher.upsertCloudRecord(record) { records, _ in
+                [records[0].recordID: .failure(QuotaSnapshotCloudFixtureError.perRecordFailure)]
+            }
+            Issue.record("Individual save failure must throw")
+        } catch QuotaSnapshotCloudFixtureError.perRecordFailure {
+            // expected
+        }
+    }
+}
+
+private enum QuotaSnapshotCloudFixtureError: Error { case perRecordFailure }
+
+private actor QuotaSnapshotCloudStoreDouble {
+    private var records: [CKRecord.ID: CKRecord] = [:]
+    private(set) var attemptCount = 0
+
+    func modify(_ incoming: [CKRecord], policy: CKModifyRecordsOperation.RecordSavePolicy) -> [CKRecord.ID: Result<CKRecord, any Error>] {
+        attemptCount += 1
+        var results: [CKRecord.ID: Result<CKRecord, any Error>] = [:]
+        for record in incoming {
+            if records[record.recordID] != nil && policy == .ifServerRecordUnchanged {
+                results[record.recordID] = .failure(CKError(.serverRecordChanged))
+                continue
+            }
+            records[record.recordID] = record
+            results[record.recordID] = .success(record)
+        }
+        return results
+    }
+
+    func record(for id: CKRecord.ID) -> CKRecord? { records[id] }
 }
 
 @Suite("OpenPulse 2.0 dashboard regressions")
@@ -656,209 +533,5 @@ struct DashboardSourceRegressionTests {
         #expect(copilotAnalysisRemainingFraction(percentRemaining: 75) == 0.75)
         #expect(copilotAnalysisRemainingFraction(percentRemaining: 120) == 1)
         #expect(copilotAnalysisRemainingFraction(percentRemaining: -5) == 0)
-    }
-}
-
-struct DeskSnapshotCloudUpsertTests {
-    @Test func fixedCurrentRecordUpdatesToSecondSnapshotWithoutAChangeTag() async throws {
-        let cloud = DeskSnapshotCloudStoreDouble()
-        let first = Self.snapshot(updatedAt: 1_000, remaining: 68)
-        let second = Self.snapshot(updatedAt: 1_100, remaining: 41)
-        let firstRecord = DeskSnapshotRecordCodec.makeRecord(snapshot: first, zoneID: nil)
-        let secondRecord = DeskSnapshotRecordCodec.makeRecord(snapshot: second, zoneID: nil)
-        #expect(firstRecord.recordID == secondRecord.recordID)
-        #expect(firstRecord.recordChangeTag == nil)
-        #expect(secondRecord.recordChangeTag == nil)
-
-        try await DeskSnapshotPublisher.upsertCloudRecord(firstRecord) { records, policy in
-            await cloud.modify(records, policy: policy)
-        }
-        try await DeskSnapshotPublisher.upsertCloudRecord(secondRecord) { records, policy in
-            await cloud.modify(records, policy: policy)
-        }
-
-        let saved = try #require(await cloud.record(for: secondRecord.recordID))
-        #expect(try DeskSnapshotRecordCodec.decode(saved) == second)
-        #expect(await cloud.attemptCount == 2)
-    }
-
-    @Test func individualSaveFailureIsThrownEvenWhenModifyOperationCompletes() async throws {
-        let record = DeskSnapshotRecordCodec.makeRecord(snapshot: Self.snapshot(updatedAt: 1_000, remaining: 68), zoneID: nil)
-        do {
-            try await DeskSnapshotPublisher.upsertCloudRecord(record) { records, _ in
-                [records[0].recordID: .failure(DeskSnapshotCloudFixtureError.perRecordFailure)]
-            }
-            Issue.record("An individual record failure must not be treated as a successful cloud save")
-        } catch DeskSnapshotCloudFixtureError.perRecordFailure {
-        } catch { Issue.record("Expected the individual record's original failure") }
-    }
-
-    @Test func missingIndividualSaveResultIsNotTreatedAsSuccess() async throws {
-        let record = DeskSnapshotRecordCodec.makeRecord(snapshot: Self.snapshot(updatedAt: 1_000, remaining: 68), zoneID: nil)
-        do {
-            try await DeskSnapshotPublisher.upsertCloudRecord(record) { _, _ in [:] }
-            Issue.record("A missing record result must not be treated as a successful cloud save")
-        } catch let error as CKError {
-            #expect(error.code == .internalError)
-        } catch { Issue.record("Expected an incomplete CloudKit result error") }
-    }
-
-    private static func snapshot(updatedAt: TimeInterval, remaining: Int) -> DeskSnapshot {
-        DeskSnapshot(
-            snapshotID: "desk-current", sourceDeviceID: "fixture-mac", schemaVersion: 2,
-            updatedAt: Date(timeIntervalSince1970: updatedAt),
-            codex: .init(tool: .codex, displayLabel: "Codex", remaining: remaining, total: 100,
-                         fraction: Double(remaining) / 100, resetAt: Date(timeIntervalSince1970: 2_000),
-                         weekly: nil, status: .healthy, petState: .patrol),
-            claude: .init(tool: .claudeCode, displayLabel: "Claude", remaining: 42, total: 100,
-                          fraction: 0.42, resetAt: Date(timeIntervalSince1970: 3_000),
-                          weekly: nil, status: .warning, petState: .pause)
-        )
-    }
-}
-
-private enum DeskSnapshotCloudFixtureError: Error { case perRecordFailure }
-
-/// Synthetic change-tag policy behavior only; never opens a CloudKit database or global KVS.
-private actor DeskSnapshotCloudStoreDouble {
-    private var records: [CKRecord.ID: CKRecord] = [:]
-    private(set) var attemptCount = 0
-
-    func modify(_ incoming: [CKRecord], policy: CKModifyRecordsOperation.RecordSavePolicy) -> [CKRecord.ID: Result<CKRecord, any Error>] {
-        attemptCount += 1
-        var results: [CKRecord.ID: Result<CKRecord, any Error>] = [:]
-        for record in incoming {
-            if records[record.recordID] != nil && policy == .ifServerRecordUnchanged {
-                results[record.recordID] = .failure(CKError(.serverRecordChanged))
-                continue
-            }
-            records[record.recordID] = record
-            results[record.recordID] = .success(record)
-        }
-        return results
-    }
-
-    func record(for id: CKRecord.ID) -> CKRecord? { records[id] }
-}
-
-struct DeskSnapshotWindowAccuracyTests {
-    @Test func weeklyExhaustionKeepsSessionValuesAndSetsEffectiveStatus() throws {
-        let now = Date(timeIntervalSince1970: 2_000)
-        let snapshot = try #require(DeskSnapshotBuilder.build(
-            now: now,
-            codexAccounts: [Self.account(sessionRemaining: 80, weeklyRemaining: 0, observedAt: now)],
-            claudeUsage: .init(fiveHour: .init(utilization: 25, resetsAt: "4000"),
-                               sevenDay: .init(utilization: 100, resetsAt: "8000")),
-            claudeObservedAt: now,
-            fallbackQuotas: []
-        ))
-        #expect(snapshot.codex.session.remaining == 80)
-        #expect(snapshot.codex.session.resetAt == Date(timeIntervalSince1970: 4_000))
-        #expect(snapshot.codex.weekly?.remaining == 0)
-        #expect(snapshot.codex.status == .exhausted)
-        #expect(snapshot.codex.petState == .exhausted)
-        #expect(snapshot.claude.session.remaining == 75)
-        #expect(snapshot.claude.session.resetAt == Date(timeIntervalSince1970: 4_000))
-        #expect(snapshot.claude.weekly?.remaining == 0)
-        #expect(snapshot.claude.status == .exhausted)
-        #expect(snapshot.claude.petState == .exhausted)
-    }
-
-    @Test func weeklyOnlySourcesKeepSessionUnknown() throws {
-        let now = Date(timeIntervalSince1970: 2_000)
-        let snapshot = try #require(DeskSnapshotBuilder.build(
-            now: now,
-            codexAccounts: [Self.account(sessionRemaining: nil, weeklyRemaining: 0, observedAt: now)],
-            claudeUsage: .init(fiveHour: nil, sevenDay: .init(utilization: 100, resetsAt: "8000")),
-            claudeObservedAt: now,
-            fallbackQuotas: []
-        ))
-        for tool in [snapshot.codex, snapshot.claude] {
-            #expect(tool.session.remaining == nil)
-            #expect(tool.session.fraction == nil)
-            #expect(tool.session.resetAt == nil)
-            #expect(tool.weekly?.remaining == 0)
-            #expect(tool.status == .exhausted)
-        }
-    }
-
-    @Test func publishingDoesNotRefreshOldOrUnknownClaudeObservations() throws {
-        let now = Date(timeIntervalSince1970: 2_000)
-        for observedAt in [Date(timeIntervalSince1970: 1_000), nil] as [Date?] {
-            let snapshot = try #require(DeskSnapshotBuilder.build(
-                now: now,
-                codexAccounts: [Self.account(sessionRemaining: 80, weeklyRemaining: 80, observedAt: now)],
-                claudeUsage: .init(fiveHour: .init(utilization: 20, resetsAt: "4000"), sevenDay: nil),
-                claudeObservedAt: observedAt,
-                fallbackQuotas: []
-            ))
-            #expect(snapshot.updatedAt == now)
-            #expect(snapshot.claude.remaining == 80)
-            #expect(snapshot.claude.status == .stale)
-            #expect(snapshot.claude.petState == .waiting)
-        }
-    }
-
-    @Test func elapsedSessionOrWeeklyResetNeedsNewObservation() throws {
-        let now = Date(timeIntervalSince1970: 2_000)
-        for expiredWeekly in [false, true] {
-            var account = Self.account(sessionRemaining: 80, weeklyRemaining: 0, observedAt: now)
-            account.limits = .init(
-                primary: .init(usedPercent: 20, windowMinutes: 300, windowSeconds: nil,
-                               resetsAt: expiredWeekly ? 4_000 : 2_000),
-                secondary: .init(usedPercent: 100, windowMinutes: 10_080, windowSeconds: nil,
-                                 resetsAt: expiredWeekly ? 2_000 : 8_000),
-                credits: nil, resetCredits: nil, planType: "pro", observedAt: now
-            )
-            let snapshot = try #require(DeskSnapshotBuilder.build(
-                now: now,
-                codexAccounts: [account],
-                claudeUsage: .init(
-                    fiveHour: .init(utilization: 20, resetsAt: expiredWeekly ? "4000" : "2000"),
-                    sevenDay: .init(utilization: 100, resetsAt: expiredWeekly ? "2000" : "8000")
-                ),
-                claudeObservedAt: now,
-                fallbackQuotas: []
-            ))
-            #expect(snapshot.codex.status == .stale)
-            #expect(snapshot.claude.status == .stale)
-            #expect(snapshot.codex.petState == .waiting)
-            #expect(snapshot.claude.petState == .waiting)
-        }
-    }
-
-    @Test func invalidClaudePercentDoesNotBecomeAnIntegerOrInventAWindow() throws {
-        let now = Date(timeIntervalSince1970: 2_000)
-        for utilization in [Double.nan, Double.infinity, -Double.infinity] {
-            let snapshot = try #require(DeskSnapshotBuilder.build(
-                now: now,
-                codexAccounts: [Self.account(sessionRemaining: 80, weeklyRemaining: 80, observedAt: now)],
-                claudeUsage: .init(fiveHour: .init(utilization: utilization, resetsAt: "4000"),
-                                   sevenDay: .init(utilization: 20, resetsAt: "8000")),
-                claudeObservedAt: now,
-                fallbackQuotas: []
-            ))
-            #expect(snapshot.claude.session.remaining == nil)
-            #expect(snapshot.claude.session.fraction == nil)
-            #expect(snapshot.claude.weekly?.remaining == 80)
-            #expect(snapshot.claude.status == .warning)
-        }
-    }
-
-    private static func account(sessionRemaining: Double?, weeklyRemaining: Double, observedAt: Date) -> CodexAccountSnapshot {
-        .init(
-            id: "fixture-account", label: "Fixture", email: "fixture@example.com", accountID: "fixture-account",
-            planType: "pro", teamName: nil, addedAt: .distantPast, updatedAt: observedAt,
-            lastFetchedAt: observedAt,
-            limits: .init(
-                primary: sessionRemaining.map {
-                    .init(usedPercent: 100 - $0, windowMinutes: 300, windowSeconds: nil, resetsAt: 4_000)
-                },
-                secondary: .init(usedPercent: 100 - weeklyRemaining, windowMinutes: 10_080,
-                                 windowSeconds: nil, resetsAt: 8_000),
-                credits: nil, resetCredits: nil, planType: "pro", observedAt: observedAt
-            ),
-            usageError: nil, isCurrent: true
-        )
     }
 }

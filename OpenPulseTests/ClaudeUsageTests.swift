@@ -189,7 +189,7 @@ struct UsageSyncRegressionTests {
     @Test func inPlaceUsageUpdateAdvancesRevisionWithoutAddingRows() throws {
         let schema = Schema([SessionRecord.self, DailyStatsRecord.self, QuotaRecord.self])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
-        let service = DataSyncService(modelContainer: container, codexAccountService: CodexAccountService(), deskSnapshotPublisher: nil, restoreCachedSnapshots: false)
+        let service = DataSyncService(modelContainer: container, codexAccountService: CodexAccountService(), quotaSnapshotPublisher: nil, restoreCachedSnapshots: false)
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let record = DailyStatsRecord(date: Date(timeIntervalSince1970: 1_000), tool: .codex, totalInputTokens: 10, totalOutputTokens: 1, sessionCount: 1)
@@ -206,7 +206,7 @@ struct UsageSyncRegressionTests {
     @Test func duplicateBatchUpsertsKeepOneSessionAndRefreshMetadata() async throws {
         let schema = Schema([SessionRecord.self, DailyStatsRecord.self, QuotaRecord.self])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
-        let service = DataSyncService(modelContainer: container, codexAccountService: CodexAccountService(), deskSnapshotPublisher: nil, restoreCachedSnapshots: false)
+        let service = DataSyncService(modelContainer: container, codexAccountService: CodexAccountService(), quotaSnapshotPublisher: nil, restoreCachedSnapshots: false)
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let id = UUID()
@@ -660,7 +660,7 @@ struct LocalQuotaRefreshRegressionTests {
         )
         let codexParser = CodexParser(codexDir: fixture.root.appending(path: "codex"))
         let antigravityParser = AntigravityParser(brainDir: fixture.root.appending(path: "brain"), accountService: nil)
-        return DataSyncService(modelContainer: fixture.container, codexAccountService: CodexAccountService(), deskSnapshotPublisher: nil, restoreCachedSnapshots: restoreCachedSnapshots, sessionScanningActive: sessionScanningActive, claudeParser: parser, codexParser: codexParser, antigravityParser: antigravityParser, cacheDefaults: fixture.defaults, postRefresh: postRefresh, antigravityQuotaFetch: antigravityQuotaFetch)
+        return DataSyncService(modelContainer: fixture.container, codexAccountService: CodexAccountService(), quotaSnapshotPublisher: nil, restoreCachedSnapshots: restoreCachedSnapshots, sessionScanningActive: sessionScanningActive, claudeParser: parser, codexParser: codexParser, antigravityParser: antigravityParser, cacheDefaults: fixture.defaults, postRefresh: postRefresh, antigravityQuotaFetch: antigravityQuotaFetch)
     }
 
     private func writeAntigravityTask(_ fixture: Fixture, id: UUID) throws {

@@ -55,7 +55,7 @@ final class AppStore {
         let service = DataSyncService(
             modelContainer: modelContainer,
             codexAccountService: codexAccountService,
-            deskSnapshotPublisher: DeskSnapshotPublisher.makeIfAvailable(),
+            quotaSnapshotPublisher: QuotaSnapshotPublisher.makeIfAvailable(),
             sessionScanningActive: WindowCoordinator.shared.isMainWindowVisible,
             antigravityParser: AntigravityParser(accountService: antigravityAccountService)
         )

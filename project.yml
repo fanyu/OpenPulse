@@ -61,6 +61,7 @@ schemes:
     build:
       targets:
         OpenPulseiPhone: all
+        OpenPulseWidgets: [run]
     run:
       config: Debug
       executable: OpenPulseiPhone
@@ -115,10 +116,6 @@ targets:
     entitlements:
       path: OpenPulse/OpenPulse.entitlements
       properties:
-        com.apple.developer.icloud-container-identifiers:
-          - iCloud.com.fanyu.openpulse
-        com.apple.developer.icloud-services:
-          - CloudKit
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.fanyu.openpulse
         keychain-access-groups:
           - $(TeamIdentifierPrefix)com.fanyu.openpulse
@@ -130,6 +127,9 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SDKROOT: macosx
         SUPPORTED_PLATFORMS: macosx
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Development"
+        PROVISIONING_PROFILE_SPECIFIER: "OpenPulse Mac Development 2026-10-04"
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
@@ -166,8 +166,6 @@ targets:
       - path: OpenPulse/Shared
       - path: OpenPulse/Models/Tool.swift
       - path: OpenPulseiPhone/App
-      - path: OpenPulseiPhone/Data
-      - path: OpenPulseiPhone/Models
       - path: OpenPulseiPhone/Views
       - path: OpenPulse/Resources/Assets.xcassets
         buildPhase: resources
@@ -176,17 +174,18 @@ targets:
       properties:
         CFBundleName: OpenPulse iPhone
         CFBundleDisplayName: OpenPulse
+        CFBundleURLTypes:
+          - CFBundleURLName: com.fanyu.OpenPulseiPhone
+            CFBundleURLSchemes:
+              - openpulse
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
     entitlements:
       path: OpenPulseiPhone/OpenPulseiPhone.entitlements
       properties:
-        com.apple.developer.icloud-container-identifiers:
-          - iCloud.com.fanyu.openpulse
-        com.apple.developer.icloud-services:
-          - CloudKit
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.fanyu.openpulse
     settings:
       base:
@@ -194,9 +193,59 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SDKROOT: iphoneos
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        CODE_SIGN_STYLE: Manual
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development"
+        "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": "OpenPulse iPhone Development 2026-11-29"
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
+    dependencies:
+      - target: OpenPulseWidgets
+        embed: true
+
+  OpenPulseWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: OpenPulse/Shared
+      - path: OpenPulse/Models/Tool.swift
+      - path: OpenPulseWidgets
+      - path: OpenPulse/Resources/Assets.xcassets
+        buildPhase: resources
+    info:
+      path: OpenPulseWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: OpenPulse Widgets
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: OpenPulseWidgets/OpenPulseWidgets.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.fanyu.openpulse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fanyu.OpenPulseiPhone.Widgets
+        INFOPLIST_FILE: OpenPulseWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: OpenPulseWidgets/OpenPulseWidgets.entitlements
+        TARGETED_DEVICE_FAMILY: "1"
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        CODE_SIGN_STYLE: Manual
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development"
+        "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": "OpenPulse Widgets Development 2026-11-29"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
 
   OpenPulseiPhoneTests:
     type: bundle.unit-test

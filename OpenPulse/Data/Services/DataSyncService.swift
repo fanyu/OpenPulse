@@ -261,7 +261,7 @@ final class DataSyncService {
     private let antigravityParser: AntigravityParser
     private let copilotClient = CopilotAPIClient()
     private let codexAccountService: CodexAccountService
-    private let deskSnapshotPublisher: DeskSnapshotPublisher?
+    private let quotaSnapshotPublisher: QuotaSnapshotPublisher?
     private let cacheDefaults: UserDefaults
     @ObservationIgnored private let postRefreshOverride: (@MainActor (Tool?) async -> Void)?
     @ObservationIgnored private let antigravityQuotaFetchOverride: (@MainActor () async throws -> AGQuotaFetchResult)?
@@ -312,14 +312,14 @@ final class DataSyncService {
 
     // Dot-text push debounce
     @ObservationIgnored private var dotTextPushTask: Task<Void, Never>?
-    @ObservationIgnored private var deskSnapshotPublishDebouncer: DeskSnapshotPublishDebouncer?
+    @ObservationIgnored private var quotaSnapshotPublishDebouncer: QuotaSnapshotPublishDebouncer?
 
     // MARK: - Init / lifecycle
 
     init(
         modelContainer: ModelContainer,
         codexAccountService: CodexAccountService,
-        deskSnapshotPublisher: DeskSnapshotPublisher? = DeskSnapshotPublisher.makeIfAvailable(),
+        quotaSnapshotPublisher: QuotaSnapshotPublisher? = QuotaSnapshotPublisher.makeIfAvailable(),
         restoreCachedSnapshots: Bool = true,
         sessionScanningActive: Bool = true,
         claudeParser: ClaudeCodeParser = ClaudeCodeParser(),
@@ -335,7 +335,7 @@ final class DataSyncService {
         self.claudeParser = claudeParser
         self.codexParser = codexParser
         self.antigravityParser = antigravityParser
-        self.deskSnapshotPublisher = deskSnapshotPublisher
+        self.quotaSnapshotPublisher = quotaSnapshotPublisher
         self.cacheDefaults = cacheDefaults
         self.postRefreshOverride = postRefresh
         self.antigravityQuotaFetchOverride = antigravityQuotaFetch
@@ -345,9 +345,9 @@ final class DataSyncService {
         let ctx = ModelContext(modelContainer)
         ctx.autosaveEnabled = false
         self.readContext = ctx
-        if deskSnapshotPublisher != nil {
-            self.deskSnapshotPublishDebouncer = DeskSnapshotPublishDebouncer(delay: .milliseconds(500)) { [weak self] in
-                await self?.publishDeskSnapshotIfNeeded()
+        if quotaSnapshotPublisher != nil {
+            self.quotaSnapshotPublishDebouncer = QuotaSnapshotPublishDebouncer(delay: .milliseconds(500)) { [weak self] in
+                await self?.publishQuotaSnapshotIfNeeded()
             }
         }
     }
@@ -364,7 +364,10 @@ final class DataSyncService {
         if UserDefaults.standard.bool(forKey: "notifications.enabled") {
             NotificationService.shared.requestPermission()
         }
-        Task { await refreshAllStaggeredOnLaunch() }
+        Task {
+            await scheduleQuotaSnapshotPublishIfNeeded()
+            await refreshAllStaggeredOnLaunch()
+        }
     }
 
     func stop() {
@@ -381,7 +384,7 @@ final class DataSyncService {
         mainWindowSessionSyncTask = nil
         clearPendingLocalRefreshes()
         dotTextPushTask?.cancel()
-        Task { await deskSnapshotPublishDebouncer?.cancel() }
+        Task { await quotaSnapshotPublishDebouncer?.cancel() }
     }
 
     /// Toggles full local session scanning and FSEvents scope based on whether the main window is open.
@@ -514,6 +517,8 @@ final class DataSyncService {
             }
             if !isRefreshAllInFlight {
                 await publishAfterSuccessfulRefresh(for: tool)
+            } else {
+                await scheduleQuotaSnapshotPublishIfNeeded()
             }
         } catch {
             let hasPriorData = hasStoredData(for: tool)
@@ -1590,31 +1595,38 @@ final class DataSyncService {
         )
     }
 
-    private func publishDeskSnapshotIfNeeded() async {
-        guard let deskSnapshotPublisher else { return }
-        let codexRaw = Tool.codex.rawValue
-        let claudeRaw = Tool.claudeCode.rawValue
-        let desc = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == codexRaw || $0.toolRaw == claudeRaw })
-        let fallbackQuotas = (try? readContext.fetch(desc)) ?? []
+    private func publishQuotaSnapshotIfNeeded() async {
+        guard let quotaSnapshotPublisher else { return }
+        let desc = FetchDescriptor<QuotaRecord>()
+        let fallbackQuotas = ((try? readContext.fetch(desc)) ?? []).map { $0.toModel() }
         let snapshotCodexAccounts = deskSnapshotCodexAccounts()
         let snapshotClaudeUsage = latestClaudeUsage ?? Self.restoredClaudeUsageCache(defaults: cacheDefaults)
-        guard let snapshot = DeskSnapshotBuilder.build(
+        let snapshotAGAccounts = latestAntigravityAccounts ?? Self.restoredAntigravityAccountsCache(defaults: cacheDefaults)
+
+        let defaults = UserDefaults.standard
+        let input = QuotaSnapshotBuilder.Input(
             now: Date(),
+            toolOrderRaw: defaults.string(forKey: "menubar.toolOrder"),
             codexAccounts: snapshotCodexAccounts,
+            codexSortModeRaw: defaults.string(forKey: MenuBarAccountSortStorage.codexSortModeKey),
+            codexManualOrderRaw: defaults.string(forKey: MenuBarAccountSortStorage.codexOrderKey),
             claudeUsage: snapshotClaudeUsage,
+            claudeAccountInfo: latestClaudeAccountInfo,
             claudeObservedAt: latestClaudeQuotaObservedAt,
+            antigravityAccounts: snapshotAGAccounts,
+            antigravityHiddenEmailsRaw: defaults.string(forKey: "ag.hiddenAccountEmails"),
+            antigravitySortModeRaw: defaults.string(forKey: MenuBarAccountSortStorage.antigravitySortModeKey),
+            antigravityManualOrderRaw: defaults.string(forKey: MenuBarAccountSortStorage.antigravityOrderKey),
+            copilotSnapshots: latestCopilotSnapshots,
+            copilotResetAt: latestCopilotResetAt,
+            copilotPlan: latestCopilotPlan,
             fallbackQuotas: fallbackQuotas
-        ) else {
-            return
-        }
-        await deskSnapshotPublisher.publishIfNeeded(snapshot: snapshot)
+        )
+        await quotaSnapshotPublisher.publishIfNeeded(input: input)
     }
 
-    private func scheduleDeskSnapshotPublishIfNeeded(for tool: Tool? = nil) async {
-        if let tool, tool != .codex && tool != .claudeCode {
-            return
-        }
-        await deskSnapshotPublishDebouncer?.schedule()
+    private func scheduleQuotaSnapshotPublishIfNeeded() async {
+        await quotaSnapshotPublishDebouncer?.schedule()
     }
 
     /// Polls, local file imports, and quota-only updates share successful propagation.
@@ -1624,7 +1636,7 @@ final class DataSyncService {
             await postRefreshOverride(tool)
             return
         }
-        await scheduleDeskSnapshotPublishIfNeeded(for: tool)
+        await scheduleQuotaSnapshotPublishIfNeeded()
         if tool == nil || tool == .codex || tool == .claudeCode {
             scheduleDotTextPush(force: tool == nil)
         }

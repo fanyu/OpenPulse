@@ -3,19 +3,43 @@ import CryptoKit
 import Foundation
 import Security
 
-actor DeskSnapshotPublisher {
-    private static let sharedContainerIdentifier = "iCloud.com.fanyu.openpulse"
-    private static let sharedKeyValueKey = "deskSnapshot.current"
+struct QuotaSnapshotPublishState: Codable, Equatable {
+    let lastHash: String
+    let lastPublishedAt: Date
+}
+
+actor QuotaSnapshotPublishStore {
+    private let userDefaults: UserDefaults
+    private let key: String
+
+    init(userDefaults: UserDefaults = .standard, key: String = "quotaSnapshot.publish.state.v3") {
+        self.userDefaults = userDefaults
+        self.key = key
+    }
+
+    func load() -> QuotaSnapshotPublishState? {
+        guard let data = userDefaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(QuotaSnapshotPublishState.self, from: data)
+    }
+
+    func save(_ state: QuotaSnapshotPublishState) {
+        userDefaults.set(try? JSONEncoder().encode(state), forKey: key)
+    }
+}
+
+actor QuotaSnapshotPublisher {
+    private static let sharedContainerIdentifier = QuotaSnapshotStorageConfig.cloudKitContainerIdentifier
+    private static let sharedKeyValueKey = QuotaSnapshotStorageConfig.keyValueStoreKey
 
     private let saveRecord: (@Sendable (CKRecord) async throws -> Void)?
-    private let publishStore: DeskSnapshotPublishStore
+    private let publishStore: QuotaSnapshotPublishStore
     private let keyValueStore: NSUbiquitousKeyValueStore
     private let now: @Sendable () -> Date
 
     init(
         database: CKDatabase? = nil,
         saveRecord: (@Sendable (CKRecord) async throws -> Void)? = nil,
-        publishStore: DeskSnapshotPublishStore = DeskSnapshotPublishStore(),
+        publishStore: QuotaSnapshotPublishStore = QuotaSnapshotPublishStore(),
         keyValueStore: NSUbiquitousKeyValueStore = .default,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
@@ -41,7 +65,7 @@ actor DeskSnapshotPublisher {
         self.now = now
     }
 
-    /// This single designated record is an upsert; a fresh CKRecord has no server change tag.
+    /// Upsert the single canonical CloudKit record without requiring a prior server change tag.
     static func upsertCloudRecord(
         _ record: CKRecord,
         modifyRecords: @Sendable ([CKRecord], CKModifyRecordsOperation.RecordSavePolicy) async throws -> [CKRecord.ID: Result<CKRecord, any Error>]
@@ -52,12 +76,12 @@ actor DeskSnapshotPublisher {
     }
 
     static func makeIfAvailable(
-        publishStore: DeskSnapshotPublishStore = DeskSnapshotPublishStore(),
+        publishStore: QuotaSnapshotPublishStore = QuotaSnapshotPublishStore(),
         now: @escaping @Sendable () -> Date = Date.init
-    ) -> DeskSnapshotPublisher? {
+    ) -> QuotaSnapshotPublisher? {
         guard hasSharedContainerEntitlement || hasKeyValueStoreEntitlement else { return nil }
-        return DeskSnapshotPublisher(
-            database: hasCloudKitEntitlement
+        return QuotaSnapshotPublisher(
+            database: (hasCloudKitEntitlement && hasSharedContainerEntitlement)
                 ? CKContainer(identifier: sharedContainerIdentifier).privateCloudDatabase
                 : nil,
             publishStore: publishStore,
@@ -72,46 +96,35 @@ actor DeskSnapshotPublisher {
         return publishedAt.timeIntervalSince(state.lastPublishedAt) >= 30
     }
 
-    func publishIfNeeded(
-        codexAccounts: [CodexAccountSnapshot],
-        claudeUsage: ClaudeUsageResponse?,
-        claudeObservedAt: Date? = nil,
-        fallbackQuotas: [QuotaRecord]
-    ) async {
-        guard let snapshot = DeskSnapshotBuilder.build(
-            now: now(),
-            codexAccounts: codexAccounts,
-            claudeUsage: claudeUsage,
-            claudeObservedAt: claudeObservedAt,
-            fallbackQuotas: fallbackQuotas
-        ) else {
+    func publishIfNeeded(input: QuotaSnapshotBuilder.Input) async {
+        guard let snapshot = QuotaSnapshotBuilder.build(from: input) else {
             return
         }
-
         await publishIfNeeded(snapshot: snapshot)
     }
 
-    func publishIfNeeded(snapshot: DeskSnapshot) async {
+    func publishIfNeeded(snapshot: QuotaSnapshot) async {
         let hash = snapshotHash(snapshot)
         guard await shouldPublish(hash: hash) else { return }
 
         do {
-            let data = try DeskSnapshotJSONCodec.encode(snapshot)
+            let data = try QuotaSnapshotJSONCodec.encode(snapshot)
             keyValueStore.set(data, forKey: Self.sharedKeyValueKey)
             keyValueStore.synchronize()
             await markPublished(hash: hash)
+            await AppLogger.shared.info("[quota-snapshot] published \(snapshot.availableToolCards.count) tools (\(data.count) bytes) to iCloud KVS")
         } catch {
-            await AppLogger.shared.warning("[desk-snapshot] key-value publish failed: \(error.localizedDescription)")
+            await AppLogger.shared.warning("[quota-snapshot] key-value publish failed: \(error.localizedDescription)")
             return
         }
 
         guard let saveRecord else { return }
 
         do {
-            let record = DeskSnapshotRecordCodec.makeRecord(snapshot: snapshot, zoneID: nil)
+            let record = try QuotaSnapshotRecordCodec.makeRecord(snapshot: snapshot, zoneID: nil)
             try await saveRecord(record)
         } catch {
-            await AppLogger.shared.warning("[desk-snapshot] cloudkit publish failed: \(error.localizedDescription)")
+            await AppLogger.shared.warning("[quota-snapshot] cloudkit publish failed: \(error.localizedDescription)")
         }
     }
 
@@ -122,25 +135,26 @@ actor DeskSnapshotPublisher {
         ))
     }
 
-    private func snapshotHash(_ snapshot: DeskSnapshot) -> String {
+    private func snapshotHash(_ snapshot: QuotaSnapshot) -> String {
         struct HashPayload: Codable {
             let snapshotID: String
             let sourceDeviceID: String
             let schemaVersion: Int
-            let codex: DeskToolSnapshot
-            let claude: DeskToolSnapshot
+            let toolOrder: [Tool]
+            let tools: [ToolQuotaCardSnapshot]
         }
 
         let payload = HashPayload(
             snapshotID: snapshot.snapshotID,
             sourceDeviceID: snapshot.sourceDeviceID,
             schemaVersion: snapshot.schemaVersion,
-            codex: snapshot.codex,
-            claude: snapshot.claude
+            toolOrder: snapshot.toolOrder,
+            tools: snapshot.tools
         )
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .secondsSince1970
         let data = (try? encoder.encode(payload)) ?? Data()
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
@@ -176,7 +190,7 @@ actor DeskSnapshotPublisher {
     }
 }
 
-actor DeskSnapshotPublishDebouncer {
+actor QuotaSnapshotPublishDebouncer {
     private let delay: Duration
     private let operation: @Sendable () async -> Void
     private var pendingTask: Task<Void, Never>?
