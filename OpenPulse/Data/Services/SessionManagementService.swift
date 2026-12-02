@@ -254,9 +254,16 @@ enum SessionSourceDiscovery {
         register(homeDirectory.appending(path: ".claude/projects"), format: .claudeProjects, origin: .standard)
         register(homeDirectory.appending(path: ".config/claude/projects"), format: .claudeProjects, origin: .standard)
         register(homeDirectory.appending(path: ".codex"), format: .codexHome, origin: .standard)
-        register(homeDirectory.appending(path: ".gemini/antigravity/brain"), format: .antigravityBrain, origin: .standard)
-        register(homeDirectory.appending(path: ".gemini/antigravity-cli/brain"), format: .antigravityBrain, origin: .standard)
-        register(homeDirectory.appending(path: ".gemini/antigravity-acp/brain"), format: .antigravityBrain, origin: .standard)
+        for relative in [".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-acp"] {
+            let root = homeDirectory.appending(path: relative)
+            let brain = root.appending(path: "brain")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: brain.path, isDirectory: &isDir), isDir.boolValue {
+                register(brain, format: .antigravityBrain, origin: .standard)
+            } else if fm.fileExists(atPath: root.appending(path: "conversations").path, isDirectory: &isDir), isDir.boolValue {
+                register(root, format: .antigravityBrain, origin: .standard)
+            }
+        }
         register(homeDirectory.appending(path: ".omp/agent/sessions"), format: .piAgentSessions, origin: .standard)
         register(homeDirectory.appending(path: ".pi/agent/sessions"), format: .piAgentSessions, origin: .standard)
 
@@ -383,7 +390,7 @@ enum SessionSourceDiscovery {
             return .codexHome
         }
 
-        // 2. Antigravity brain: directory named "brain" with sibling conversation_summaries.db/conversations or brain artifacts
+        // 2. Antigravity brain (or root with conversations/ before brain/ exists)
         if nameLower == "brain" {
             let parent = dir.deletingLastPathComponent()
             if fm.fileExists(atPath: parent.appending(path: "conversation_summaries.db").path)
@@ -392,6 +399,12 @@ enum SessionSourceDiscovery {
                 || containsAntigravityBrainConversation(in: dir) {
                 return .antigravityBrain
             }
+        }
+        if nameLower != "brain",
+           !fm.fileExists(atPath: dir.appending(path: "brain").path),
+           (fm.fileExists(atPath: dir.appending(path: "conversation_summaries.db").path)
+            || (fm.fileExists(atPath: dir.appending(path: "conversations").path) && nameLower.contains("antigravity"))) {
+            return .antigravityBrain
         }
 
         // 3. Pi / OMP agent sessions: */agent/sessions or directory whose JSONLs start with Pi v3 session schema
@@ -548,6 +561,7 @@ final class SessionSourceRegistry: Sendable {
 
     private struct State: Sendable {
         var hasLoaded = false
+        var lastDiscoveredAt: Date?
         var discovered: [SessionSourceEntry] = []
         var custom: [SessionSourceEntry] = []
         var disabledIDs: Set<String> = []
@@ -610,10 +624,44 @@ final class SessionSourceRegistry: Sendable {
         if let encoded = try? JSONEncoder().encode(fresh) {
             ud.set(encoded, forKey: Self.discoveredKey)
         }
+        let now = Date()
         state.withLock { s in
             s.discovered = fresh
+            s.lastDiscoveredAt = now
         }
         return allEntries()
+    }
+
+    /// Re-runs shallow structural discovery at most once per `minInterval` (and always once per process
+    /// launch), so newly created provider roots (e.g. new T3 Code Antigravity hashes or ~/.gemini/antigravity)
+    /// are picked up automatically without manual rediscovery. Returns `true` if the set of discovered
+    /// source IDs changed.
+    @discardableResult
+    func rediscoverIfStale(
+        minInterval: TimeInterval = 60,
+        homeDirectory: URL = .homeDirectory,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        ensureDiscovered(homeDirectory: homeDirectory, environment: environment)
+        let now = Date()
+        let shouldScan = state.withLock { s -> Bool in
+            guard let last = s.lastDiscoveredAt else { return true }
+            return now.timeIntervalSince(last) >= minInterval
+        }
+        guard shouldScan else { return false }
+
+        let fresh = SessionSourceDiscovery.discoverAll(homeDirectory: homeDirectory, environment: environment)
+        let ud = defaults()
+        if let encoded = try? JSONEncoder().encode(fresh) {
+            ud.set(encoded, forKey: Self.discoveredKey)
+        }
+        return state.withLock { s -> Bool in
+            let oldIDs = Set(s.discovered.map(\.id))
+            let newIDs = Set(fresh.map(\.id))
+            s.discovered = fresh
+            s.lastDiscoveredAt = now
+            return oldIDs != newIDs
+        }
     }
 
     func allEntries() -> [SessionSourceEntry] {
@@ -649,10 +697,11 @@ final class SessionSourceRegistry: Sendable {
             let watchPath: String
             switch entry.format {
             case .antigravityBrain:
-                // Watch parent dir when conversation_summaries.db lives alongside brain/.
-                let parent = entry.url.deletingLastPathComponent()
-                if fm.fileExists(atPath: parent.appending(path: "conversation_summaries.db").path) {
-                    watchPath = parent.standardizedFileURL.path
+                // Watch the Antigravity root when conversation_summaries.db or conversations/ lives there.
+                let agRoot = AntigravityParser.resolveAntigravityDirectories(for: entry.url).agRoot
+                if fm.fileExists(atPath: agRoot.appending(path: "conversation_summaries.db").path)
+                    || fm.fileExists(atPath: agRoot.appending(path: "conversations").path) {
+                    watchPath = agRoot.standardizedFileURL.path
                 } else {
                     watchPath = entry.path
                 }
@@ -673,7 +722,7 @@ final class SessionSourceRegistry: Sendable {
         var tools = Set<Tool>()
         for entry in allEntries() where entry.isEnabled {
             let rootPath = entry.format == .antigravityBrain
-                ? entry.url.deletingLastPathComponent().standardizedFileURL.path
+                ? AntigravityParser.resolveAntigravityDirectories(for: entry.url).agRoot.standardizedFileURL.path
                 : entry.path
             if changedPath == rootPath || changedPath.hasPrefix(rootPath + "/") {
                 tools.formUnion(entry.format.associatedTools)
@@ -1152,6 +1201,9 @@ enum SessionManagementService {
             if let dir = locateAntigravityBrainDir(sessionID: sessionID, paths: paths) {
                 return dir
             }
+            if let dbURL = locateAntigravityConversationDBURLs(sessionID: sessionID, paths: paths, includeWALSidecars: false).first {
+                return dbURL
+            }
             return PiAgentSessionScanner.locateSessionURLs(sessionID: sessionID, roots: paths.piAgentSessionRoots).first
         case .copilot:
             return PiAgentSessionScanner.locateSessionURLs(sessionID: sessionID, roots: paths.piAgentSessionRoots).first
@@ -1216,6 +1268,7 @@ enum SessionManagementService {
                         if let dir = locateAntigravityBrainDir(sessionID: target.id, paths: paths) {
                             urls.append(dir)
                         }
+                        urls.append(contentsOf: locateAntigravityConversationDBURLs(sessionID: target.id, paths: paths, includeWALSidecars: true))
                         urls.append(contentsOf: PiAgentSessionScanner.locateSessionURLs(sessionID: target.id, roots: paths.piAgentSessionRoots))
                         for url in deduplicatedURLs(urls) {
                             do {
@@ -1408,7 +1461,7 @@ enum SessionManagementService {
 
     private static func locateAntigravityBrainDir(sessionID: UUID, paths: SessionManagementPaths) -> URL? {
         let fm = FileManager.default
-        let brainRoots = paths.allAntigravityBrainDirs
+        let brainRoots = paths.allAntigravityBrainDirs.map { AntigravityParser.resolveAntigravityDirectories(for: $0).brainDir }
         let targetLower = sessionID.uuidString.lowercased()
 
         for brainDir in brainRoots {
@@ -1436,6 +1489,41 @@ enum SessionManagementService {
             }
         }
         return nil
+    }
+
+    private static func locateAntigravityConversationDBURLs(
+        sessionID: UUID,
+        paths: SessionManagementPaths,
+        includeWALSidecars: Bool
+    ) -> [URL] {
+        let fm = FileManager.default
+        let targetLower = sessionID.uuidString.lowercased()
+        var matches: [URL] = []
+        var seenRoots = Set<String>()
+
+        for root in paths.allAntigravityBrainDirs {
+            let agRoot = AntigravityParser.resolveAntigravityDirectories(for: root).agRoot
+            guard seenRoots.insert(agRoot.standardizedFileURL.path).inserted else { continue }
+            let conversationsDir = agRoot.appending(path: "conversations")
+            guard let files = try? fm.contentsOfDirectory(at: conversationsDir, includingPropertiesForKeys: nil) else {
+                continue
+            }
+            for file in files where file.pathExtension.lowercased() == "db" {
+                let stem = file.deletingPathExtension().lastPathComponent
+                if stem.lowercased() == targetLower || AntigravityParser.sessionID(for: file) == sessionID {
+                    matches.append(file)
+                    if includeWALSidecars {
+                        for suffix in ["-wal", "-shm"] {
+                            let sidecar = URL(fileURLWithPath: file.path + suffix)
+                            if fm.fileExists(atPath: sidecar.path) {
+                                matches.append(sidecar)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return matches
     }
 
     private static func cleanCodexSessions(

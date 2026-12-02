@@ -426,6 +426,247 @@ struct AntigravitySessionIdentityTests {
         #expect(!registry.allEntries().contains { $0.id == entryID })
     }
 
+    @Test func conversationDatabasesWithoutBrainDirAreParsedAndWALImmutableFallbackWorks() async throws {
+        let fixtureRoot = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-AGConvDB-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+        let geminiDir = fixtureRoot.appending(path: "gemini")
+        let cliRoot = geminiDir.appending(path: "antigravity-cli")
+        let convsDir = cliRoot.appending(path: "conversations")
+        try FileManager.default.createDirectory(at: convsDir, withIntermediateDirectories: true)
+
+        let convID = UUID()
+        let emptyStubID = UUID()
+
+        // Create a WAL-mode conversation_summaries.db and close it cleanly (leaving no -shm/-wal)
+        let summaryPath = cliRoot.appending(path: "conversation_summaries.db").path
+        do {
+            let db = try Connection(summaryPath)
+            try db.execute("PRAGMA journal_mode=WAL;")
+            try db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL DEFAULT '', agent_name TEXT NOT NULL DEFAULT '')")
+            try db.run(
+                "INSERT INTO conversation_summaries (conversation_id, title, preview, workspace_uris, agent_name) VALUES (?, ?, ?, ?, ?)",
+                convID.uuidString.lowercased(),
+                "",
+                "Fallback preview",
+                #"["file:///Users/fixture/Developer/Mine/OpenPulse"]"#,
+                ""
+            )
+        }
+        // Ensure -shm/-wal are absent to exercise the immutable=1 read-only fallback path.
+        try? FileManager.default.removeItem(atPath: summaryPath + "-shm")
+        try? FileManager.default.removeItem(atPath: summaryPath + "-wal")
+
+        // Create a WAL-mode conversation DB with gen_metadata + steps (and NO brain/ directory)
+        let convDBURL = convsDir.appending(path: "\(convID.uuidString.lowercased()).db")
+        try writeConversationDBFixture(
+            at: convDBURL,
+            genEntries: [
+                (input: 35_000, output: 1_200, cacheRead: 10_000, model: "gemini-4-neon"),
+                (input: 15_000, output: 800, cacheRead: 40_000, model: "gemini-4-neon"),
+            ],
+            stepTimestamps: [1_795_600_000, 1_795_600_240],
+            userPrompt: "<USER_REQUEST>\n<t3_code_instructions>System</t3_code_instructions>\n<user_request>\nScan CLI DB conversations\n</user_request>\n</USER_REQUEST>"
+        )
+
+        // Create an empty 0-step stub DB that must be ignored
+        let emptyDBURL = convsDir.appending(path: "\(emptyStubID.uuidString.lowercased()).db")
+        try writeConversationDBFixture(at: emptyDBURL, genEntries: [], stepTimestamps: [], userPrompt: nil)
+
+        let parser = AntigravityParser(
+            brainDir: fixtureRoot.appending(path: "missing-primary"),
+            geminiDir: geminiDir,
+            t3ProvidersDir: nil,
+            piSessionRoots: [],
+            accountService: nil
+        )
+        let sessions = try await parser.parseSessions()
+        #expect(sessions.count == 1)
+
+        let session = try #require(sessions.first)
+        #expect(session.id == convID)
+        #expect(session.inputTokens == 50_000)
+        #expect(session.outputTokens == 2_000)
+        #expect(session.cacheReadTokens == 50_000)
+        #expect(session.model == "gemini-4-neon")
+        #expect(session.taskDescription == "Scan CLI DB conversations")
+        #expect(session.cwd == "/Users/fixture/Developer/Mine/OpenPulse")
+        #expect(session.duration == 240)
+
+        let paths = SessionManagementPaths(
+            claudeProjectsDir: fixtureRoot.appending(path: "none"),
+            configClaudeProjectsDir: fixtureRoot.appending(path: "none2"),
+            codexDir: fixtureRoot.appending(path: "none3"),
+            antigravityBrainDir: fixtureRoot.appending(path: "missing-primary"),
+            t3AntigravityProvidersDir: nil,
+            geminiDir: geminiDir,
+            piAgentSessionRoots: []
+        )
+        #expect(SessionManagementService.locateSourceURL(for: .antigravity, sessionID: convID, paths: paths)?.standardizedFileURL == convDBURL.standardizedFileURL)
+    }
+
+    @Test func conversationDatabaseMergesRicherTokensWithTranscriptModelVariant() async throws {
+        let fixtureRoot = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-AGMerge-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+        let acpRoot = fixtureRoot.appending(path: "t3/hash-merge/antigravity-acp")
+        let convID = UUID()
+        let logsDir = acpRoot.appending(path: "brain/\(convID.uuidString.lowercased())/.system_generated/logs")
+        let convsDir = acpRoot.appending(path: "conversations")
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: convsDir, withIntermediateDirectories: true)
+
+        // Transcript has 1 turn + specific variant model "gemini-4-neon-high"
+        let lines: [[String: Any]] = [
+            ["type": "USER_INPUT", "created_at": "2026-11-26T06:00:00Z", "content": "<USER_REQUEST>\n<t3_code_instructions>Truncated without closing tag"],
+            ["type": "PLANNER_RESPONSE", "created_at": "2026-11-26T06:01:00Z", "model": "gemini-4-neon-high", "input_tokens": 10_000, "output_tokens": 500, "cache_read_tokens": 20_000],
+        ]
+        var payload = Data()
+        for obj in lines {
+            payload.append(try JSONSerialization.data(withJSONObject: obj))
+            payload.append(0x0A)
+        }
+        try payload.write(to: logsDir.appending(path: "transcript.jsonl"))
+
+        // Conversation DB has 2 turns (includes unflushed turn) + base model "gemini-4-neon" + full prompt
+        try writeConversationDBFixture(
+            at: convsDir.appending(path: "\(convID.uuidString.lowercased()).db"),
+            genEntries: [
+                (input: 10_000, output: 500, cacheRead: 20_000, model: "gemini-4-neon"),
+                (input: 12_000, output: 700, cacheRead: 30_000, model: "gemini-4-neon"),
+            ],
+            stepTimestamps: [1_795_600_000, 1_795_600_300],
+            userPrompt: "<USER_REQUEST>\n<t3_code_instructions>Rules</t3_code_instructions>\n<user_request>\nFull untruncated prompt\n</user_request>\n</USER_REQUEST>"
+        )
+
+        let parser = AntigravityParser(
+            brainDir: fixtureRoot.appending(path: "missing-primary"),
+            t3ProvidersDir: fixtureRoot.appending(path: "t3"),
+            piSessionRoots: [],
+            accountService: nil
+        )
+        let sessions = try await parser.parseSessions()
+        let session = try #require(sessions.first)
+        #expect(sessions.count == 1)
+        #expect(session.inputTokens == 22_000)
+        #expect(session.outputTokens == 1_200)
+        #expect(session.cacheReadTokens == 50_000)
+        #expect(session.model == "gemini-4-neon-high")
+        #expect(session.taskDescription == "Full untruncated prompt")
+    }
+
+    @Test func extractUserPromptTitleUnwrapsNestedTagsTruncatedInstructionsAndSubagentMessages() {
+        let nested = "<USER_REQUEST>\n<t3_code_instructions>\nRules\n</t3_code_instructions>\n<user_request>\n检查 Antigravity 会话\n</user_request>\n</USER_REQUEST>"
+        #expect(AntigravityParser.extractUserPromptTitle(from: nested) == "检查 Antigravity 会话")
+
+        let truncated = "<USER_REQUEST>\n<t3_code_instructions>\n## T3 Code interaction mode: Default"
+        #expect(AntigravityParser.extractUserPromptTitle(from: truncated).isEmpty)
+
+        let legacy = "<user_request> 检查遗留标题"
+        #expect(AntigravityParser.extractUserPromptTitle(from: legacy) == "检查遗留标题")
+
+        let subagent = "[Message] timestamp=2026-11-28T15:01:07Z sender=840b9950 priority=MESSAGE_PRIORITY_HIGH content=Translate localization strings"
+        #expect(AntigravityParser.extractUserPromptTitle(from: subagent) == "Translate localization strings")
+    }
+
+    @Test func sessionSourceRegistryRediscoverIfStalePicksUpNewProviderRoot() throws {
+        let fixtureRoot = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-AGRediscover-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+        let h1Brain = fixtureRoot.appending(path: ".t3/userdata/providers/antigravity/h1/antigravity-acp/brain")
+        try FileManager.default.createDirectory(at: h1Brain, withIntermediateDirectories: true)
+
+        let suite = "OpenPulse.RediscoverTests.\(UUID())"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let registry = SessionSourceRegistry(defaultsSuiteName: suite)
+        registry.ensureDiscovered(homeDirectory: fixtureRoot, environment: [:])
+        #expect(registry.enabledURLs(for: .antigravityBrain).count == 1)
+
+        // Add a second provider hash root on disk after initial discovery was cached
+        let h2Convs = fixtureRoot.appending(path: ".t3/userdata/providers/antigravity/h2/antigravity-acp/conversations")
+        try FileManager.default.createDirectory(at: h2Convs, withIntermediateDirectories: true)
+
+        let changed = registry.rediscoverIfStale(minInterval: 0, homeDirectory: fixtureRoot, environment: [:])
+        #expect(changed)
+        #expect(registry.enabledURLs(for: .antigravityBrain).count == 2)
+    }
+
+    // MARK: - Protobuf fixture builders
+
+    private func encodeVarint(_ value: UInt64) -> Data {
+        var v = value
+        var out = Data()
+        while true {
+            var byte = UInt8(v & 0x7F)
+            v >>= 7
+            if v != 0 { byte |= 0x80 }
+            out.append(byte)
+            if v == 0 { break }
+        }
+        return out
+    }
+
+    private func encodeVarintField(_ fieldNumber: Int, _ value: UInt64) -> Data {
+        var out = encodeVarint(UInt64((fieldNumber << 3) | 0))
+        out.append(encodeVarint(value))
+        return out
+    }
+
+    private func encodeBytesField(_ fieldNumber: Int, _ payload: Data) -> Data {
+        var out = encodeVarint(UInt64((fieldNumber << 3) | 2))
+        out.append(encodeVarint(UInt64(payload.count)))
+        out.append(payload)
+        return out
+    }
+
+    private func writeConversationDBFixture(
+        at url: URL,
+        genEntries: [(input: UInt64, output: UInt64, cacheRead: UInt64, model: String)],
+        stepTimestamps: [UInt64],
+        userPrompt: String?
+    ) throws {
+        do {
+            let db = try Connection(url.path)
+            try db.execute("PRAGMA journal_mode=WAL;")
+            try db.execute("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0)")
+            try db.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB, step_payload BLOB)")
+
+            for (idx, entry) in genEntries.enumerated() {
+                var usage = Data()
+                usage.append(encodeVarintField(2, entry.input))
+                usage.append(encodeVarintField(3, entry.output))
+                usage.append(encodeVarintField(5, entry.cacheRead))
+                var inner = Data()
+                inner.append(encodeBytesField(4, usage))
+                inner.append(encodeBytesField(19, Data(entry.model.utf8)))
+                let outer = encodeBytesField(1, inner)
+                try db.run("INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)", idx, Blob(bytes: [UInt8](outer)), outer.count)
+            }
+
+            for (idx, epoch) in stepTimestamps.enumerated() {
+                let tsInner = encodeVarintField(1, epoch)
+                let metaBlob = encodeBytesField(1, tsInner)
+                var payloadBlob: Blob?
+                let stepType = (idx == 0 && userPrompt != nil) ? 14 : 15
+                if idx == 0, let userPrompt {
+                    let inner = encodeBytesField(2, Data(userPrompt.utf8))
+                    let outer = encodeBytesField(19, inner)
+                    payloadBlob = Blob(bytes: [UInt8](outer))
+                }
+                try db.run(
+                    "INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)",
+                    idx,
+                    stepType,
+                    Blob(bytes: [UInt8](metaBlob)),
+                    payloadBlob
+                )
+            }
+        }
+        try? FileManager.default.removeItem(atPath: url.path + "-shm")
+        try? FileManager.default.removeItem(atPath: url.path + "-wal")
+    }
+
     private func writeTaskFixture(at directory: URL, title: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let metadata = #"{"updatedAt":"2026-10-03T04:00:00Z","summary":"Synthetic task"}"#

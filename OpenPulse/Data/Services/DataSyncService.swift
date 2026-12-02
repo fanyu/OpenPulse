@@ -232,13 +232,14 @@ final class DataSyncService {
         (.homeDirectory + "/.codex/config.toml",                                     .codex),
         (.homeDirectory + "/.codex/sessions",                                        .codex),
         (.homeDirectory + "/Library/Application Support/orca/codex-runtime-home/home", .codex),
-        (.homeDirectory + "/.gemini/antigravity/brain",                              .antigravity),
+        (.homeDirectory + "/.gemini/antigravity",                                    .antigravity),
         (.homeDirectory + "/.gemini/antigravity-cli",                                .antigravity),
         (.homeDirectory + "/.gemini/antigravity-acp",                                .antigravity),
         (.homeDirectory + "/.t3/userdata/providers/antigravity",                     .antigravity),
     ]
     private static let antigravityFilteredRoots: [String] = [
         .homeDirectory + "/.t3/userdata/providers/antigravity",
+        .homeDirectory + "/.gemini/antigravity",
         .homeDirectory + "/.gemini/antigravity-cli",
         .homeDirectory + "/.gemini/antigravity-acp",
     ]
@@ -428,6 +429,19 @@ final class DataSyncService {
                 }
             }
         }
+        guard !Task.isCancelled, !sessionScanningActive else { return }
+        let sourcesChanged = await Task.detached(priority: .utility) {
+            SessionSourceRegistry.shared.rediscoverIfStale()
+        }.value
+        guard sourcesChanged, !Task.isCancelled, !sessionScanningActive else { return }
+        lastParsedAt.removeAll()
+        await withTaskGroup(of: Void.self) { group in
+            for tool in [Tool.claudeCode, .codex, .antigravity] {
+                group.addTask {
+                    await self.refreshLocalFiles(for: tool, cutoffOverride: todayStart, advanceParseCursor: false)
+                }
+            }
+        }
     }
 
     /// Reloads local session source configuration (after discovery, toggling, or adding custom folders).
@@ -450,6 +464,22 @@ final class DataSyncService {
         await Task.detached(priority: .utility) {
             SessionSourceRegistry.shared.ensureDiscovered()
         }.value
+        await withTaskGroup(of: Void.self) { group in
+            for tool in [Tool.claudeCode, .codex, .antigravity] {
+                group.addTask {
+                    await self.refreshLocalFiles(for: tool)
+                }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let sourcesChanged = await Task.detached(priority: .utility) {
+            SessionSourceRegistry.shared.rediscoverIfStale()
+        }.value
+        guard sourcesChanged, !Task.isCancelled, sessionScanningActive else { return }
+        lastParsedAt.removeAll()
+        if isRunning && isLocalFileWatchEnabled {
+            restartFSEventWatching()
+        }
         await withTaskGroup(of: Void.self) { group in
             for tool in [Tool.claudeCode, .codex, .antigravity] {
                 group.addTask {
@@ -970,6 +1000,23 @@ final class DataSyncService {
         let bridgeTriggered = paths.contains(Self.claudeBridgeCachePath)
 
         if sessionScanningActive {
+            // If an Antigravity file changed outside currently registered roots (e.g. a newly created
+            // T3 Code provider hash), re-run shallow discovery so the new root is picked up live.
+            let hasUncoveredAntigravityPath = paths.contains { path in
+                Self.antigravityFilteredRoots.contains(where: { path.hasPrefix($0) })
+                    && !SessionSourceRegistry.shared.toolsAffected(by: path).contains(.antigravity)
+            }
+            if hasUncoveredAntigravityPath {
+                let sourcesChanged = await Task.detached(priority: .utility) {
+                    SessionSourceRegistry.shared.rediscoverIfStale(minInterval: 5)
+                }.value
+                if sourcesChanged {
+                    lastParsedAt[.antigravity] = nil
+                    if isRunning && isLocalFileWatchEnabled {
+                        restartFSEventWatching()
+                    }
+                }
+            }
             await withTaskGroup(of: Void.self) { group in
                 for tool in affectedTools {
                     // Local-files-only refresh — skip quota API
@@ -1507,6 +1554,7 @@ final class DataSyncService {
             for path in SessionSourceRegistry.shared.enabledFSEventWatchPaths() {
                 addIfExists(path)
             }
+            addIfExists(String.homeDirectory + "/.t3/userdata/providers/antigravity")
             for root in Self.quotaOnlyFSWatchRoots {
                 addIfExists(root.path)
             }
@@ -1552,6 +1600,7 @@ final class DataSyncService {
                     || path.hasSuffix(".metadata.json")
                     || path.hasSuffix("/conversation_summaries.db")
                     || path.hasSuffix("/conversation_summaries.db-wal")
+                    || (path.contains("/conversations/") && (path.hasSuffix(".db") || path.hasSuffix(".db-wal")))
             }
             return true
         }

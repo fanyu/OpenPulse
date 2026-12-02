@@ -1,6 +1,6 @@
 import Foundation
 import CryptoKit
-import SQLite
+import SQLite3
 
 /// OAuth credentials belonging to the Antigravity CLI application itself — not personal credentials.
 /// Extracted from the open-source Antigravity/Quotio CLI tool source code.
@@ -93,7 +93,7 @@ actor AntigravityParser {
 
         appendIfDirectory(primaryBrainDir)
 
-        // Scan ~/.gemini/antigravity*/brain (covers IDE, Orca agy CLI `antigravity-cli`, and `antigravity-acp`).
+        // Scan ~/.gemini/antigravity*/brain (or root when conversations/ exists before brain/).
         if let geminiDir,
            let entries = try? fm.contentsOfDirectory(
             at: geminiDir,
@@ -102,7 +102,13 @@ actor AntigravityParser {
             for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 guard entry.lastPathComponent.lowercased().hasPrefix("antigravity"),
                       (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-                appendIfDirectory(entry.appending(path: "brain"))
+                let brainCandidate = entry.appending(path: "brain")
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: brainCandidate.path, isDirectory: &isDir), isDir.boolValue {
+                    appendIfDirectory(brainCandidate)
+                } else if fm.fileExists(atPath: entry.appending(path: "conversations").path, isDirectory: &isDir), isDir.boolValue {
+                    appendIfDirectory(entry)
+                }
             }
         }
 
@@ -113,7 +119,14 @@ actor AntigravityParser {
            ) {
             for hashDir in providerHashes {
                 guard (try? hashDir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-                appendIfDirectory(hashDir.appending(path: "antigravity-acp/brain"))
+                let acpDir = hashDir.appending(path: "antigravity-acp")
+                let acpBrain = acpDir.appending(path: "brain")
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: acpBrain.path, isDirectory: &isDir), isDir.boolValue {
+                    appendIfDirectory(acpBrain)
+                } else if fm.fileExists(atPath: acpDir.appending(path: "conversations").path, isDirectory: &isDir), isDir.boolValue {
+                    appendIfDirectory(acpDir)
+                }
                 appendIfDirectory(hashDir.appending(path: "brain"))
             }
         }
@@ -141,8 +154,9 @@ actor AntigravityParser {
 
         var items: [TaskItem] = []
         for root in roots {
+            let brainDir = Self.resolveAntigravityDirectories(for: root).brainDir
             let subdirs = (try? FileManager.default.contentsOfDirectory(
-                at: root,
+                at: brainDir,
                 includingPropertiesForKeys: [.isDirectoryKey]
             ).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }) ?? []
 
@@ -170,27 +184,44 @@ actor AntigravityParser {
 
         func merge(_ parsed: ToolSession) {
             if let existing = sessionsByID[parsed.id] {
-                // Prefer the richer record if the same conversation ID appears in multiple roots.
-                if parsed.totalTokens > existing.totalTokens
-                    || (parsed.totalTokens == existing.totalTokens && (parsed.endedAt ?? parsed.startedAt) > (existing.endedAt ?? existing.startedAt)) {
-                    sessionsByID[parsed.id] = parsed
-                }
+                sessionsByID[parsed.id] = Self.mergeSession(existing, with: parsed)
             } else {
                 sessionsByID[parsed.id] = parsed
             }
         }
 
+        let fm = FileManager.default
         for root in roots {
-            let summaries = loadConversationSummaries(forBrainRoot: root)
-            let subdirs = (try? FileManager.default.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey]
-            ).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }) ?? []
+            let dirs = Self.resolveAntigravityDirectories(for: root)
+            let summaries = loadConversationSummaries(forRoot: dirs.agRoot)
 
-            for dir in subdirs {
-                let summary = summaries[dir.lastPathComponent.lowercased()]
-                guard let parsed = parseBrainConversation(at: dir, cutoff: date, summary: summary) else { continue }
-                merge(parsed)
+            if fm.fileExists(atPath: dirs.brainDir.path) {
+                let subdirs = (try? fm.contentsOfDirectory(
+                    at: dirs.brainDir,
+                    includingPropertiesForKeys: [.isDirectoryKey]
+                ).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }) ?? []
+
+                for dir in subdirs {
+                    let summary = summaries[dir.lastPathComponent.lowercased()]
+                    guard let parsed = parseBrainConversation(at: dir, cutoff: date, summary: summary) else { continue }
+                    merge(parsed)
+                }
+            }
+
+            let conversationsDir = dirs.agRoot.appending(path: "conversations")
+            var isConvDir: ObjCBool = false
+            if fm.fileExists(atPath: conversationsDir.path, isDirectory: &isConvDir), isConvDir.boolValue {
+                let dbFiles = (try? fm.contentsOfDirectory(
+                    at: conversationsDir,
+                    includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
+                ).filter { $0.pathExtension.lowercased() == "db" }) ?? []
+
+                for dbURL in dbFiles {
+                    let convKey = dbURL.deletingPathExtension().lastPathComponent.lowercased()
+                    let summary = summaries[convKey]
+                    guard let parsed = parseConversationDatabase(at: dbURL, cutoff: date, summary: summary) else { continue }
+                    merge(parsed)
+                }
             }
         }
 
@@ -205,30 +236,491 @@ actor AntigravityParser {
         return sessionsByID.values.sorted { $0.startedAt < $1.startedAt }
     }
 
-    private struct ConversationSummaryInfo {
-        let title: String
-        let workspacePath: String
+    static func resolveAntigravityDirectories(for registeredRoot: URL) -> (agRoot: URL, brainDir: URL) {
+        let fm = FileManager.default
+        if registeredRoot.lastPathComponent.lowercased() == "brain" {
+            return (registeredRoot.deletingLastPathComponent(), registeredRoot)
+        }
+        if fm.fileExists(atPath: registeredRoot.appending(path: "conversations").path)
+            || fm.fileExists(atPath: registeredRoot.appending(path: "conversation_summaries.db").path) {
+            return (registeredRoot, registeredRoot.appending(path: "brain"))
+        }
+        return (registeredRoot.deletingLastPathComponent(), registeredRoot)
     }
 
-    private func loadConversationSummaries(forBrainRoot brainRoot: URL) -> [String: ConversationSummaryInfo] {
-        let dbURL = brainRoot.deletingLastPathComponent().appending(path: "conversation_summaries.db")
-        guard FileManager.default.fileExists(atPath: dbURL.path),
-              let db = try? Connection(.uri(dbURL.path, parameters: [.mode(.readOnly)])) else {
-            return [:]
+    private static func mergeSession(_ existing: ToolSession, with incoming: ToolSession) -> ToolSession {
+        let existingVolume = existing.inputTokens + existing.outputTokens + existing.cacheReadTokens
+        let incomingVolume = incoming.inputTokens + incoming.outputTokens + incoming.cacheReadTokens
+        let existingEnd = existing.endedAt ?? existing.startedAt
+        let incomingEnd = incoming.endedAt ?? incoming.startedAt
+        let preferIncoming = incomingVolume > existingVolume
+            || (incomingVolume == existingVolume && incomingEnd > existingEnd)
+
+        let tokenSource = preferIncoming ? incoming : existing
+
+        // Prefer the more specific model variant (e.g. "gemini-4-neon-high" over "gemini-4-neon").
+        let model: String = {
+            if existing.model.isEmpty { return incoming.model }
+            if incoming.model.isEmpty { return existing.model }
+            if incoming.model.hasPrefix(existing.model), incoming.model.count > existing.model.count {
+                return incoming.model
+            }
+            if existing.model.hasPrefix(incoming.model), existing.model.count > incoming.model.count {
+                return existing.model
+            }
+            return preferIncoming ? incoming.model : existing.model
+        }()
+
+        let title: String = {
+            let existingClean = isBoilerplateTitle(existing.taskDescription) ? "" : existing.taskDescription
+            let incomingClean = isBoilerplateTitle(incoming.taskDescription) ? "" : incoming.taskDescription
+            if existingClean.isEmpty && incomingClean.isEmpty {
+                return !incoming.taskDescription.isEmpty ? incoming.taskDescription : existing.taskDescription
+            }
+            if existingClean.isEmpty { return incomingClean }
+            if incomingClean.isEmpty { return existingClean }
+            return preferIncoming ? incomingClean : existingClean
+        }()
+
+        let cwd: String = {
+            if existing.cwd.isEmpty { return incoming.cwd }
+            if incoming.cwd.isEmpty { return existing.cwd }
+            if isInternalOrTempWorkspacePath(existing.cwd) && !isInternalOrTempWorkspacePath(incoming.cwd) {
+                return incoming.cwd
+            }
+            return existing.cwd
+        }()
+
+        let startedAt = min(existing.startedAt, incoming.startedAt)
+        let endedAt = max(existingEnd, incomingEnd)
+        let taskItems = !existing.taskItems.isEmpty ? existing.taskItems : incoming.taskItems
+
+        return ToolSession(
+            id: existing.id,
+            tool: .antigravity,
+            startedAt: startedAt,
+            endedAt: endedAt,
+            inputTokens: tokenSource.inputTokens,
+            outputTokens: tokenSource.outputTokens,
+            cacheReadTokens: tokenSource.cacheReadTokens,
+            cacheWriteTokens: max(existing.cacheWriteTokens, incoming.cacheWriteTokens),
+            taskDescription: title,
+            model: model,
+            cwd: cwd,
+            gitBranch: existing.gitBranch ?? incoming.gitBranch,
+            taskItems: taskItems
+        )
+    }
+
+    private static func isBoilerplateTitle(_ title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return trimmed.caseInsensitiveCompare("T3 Code Interaction Mode") == .orderedSame
+            || trimmed.lowercased().hasPrefix("<t3_code_instructions>")
+    }
+
+    private struct ConversationSummaryInfo {
+        let title: String
+        let preview: String
+        let workspacePath: String
+        let agentName: String
+    }
+
+    private enum SQLiteReadError: Error {
+        case openFailed(Int32)
+        case prepareFailed(Int32)
+    }
+
+    /// Opens a SQLite database read-only. Uses `mode=ro` first when `-wal`/`-shm` sidecars exist
+    /// (so active WAL databases include uncommitted WAL frames), and goes straight to `immutable=1`
+    /// when no WAL sidecars are present (cleanly closed WAL databases fail `mode=ro` with `SQLITE_CANTOPEN`
+    /// and log noisy `os_unix` warnings).
+    private static func withReadOnlySQLite<T>(at url: URL, _ body: (OpaquePointer) throws -> T) -> T? {
+        let fm = FileManager.default
+        let hasActiveWALSidecar = fm.fileExists(atPath: url.path + "-shm")
+            || fm.fileExists(atPath: url.path + "-wal")
+        if hasActiveWALSidecar {
+            if let result = try? openAndExecuteReadOnlySQLite(at: url, immutable: false, body) {
+                return result
+            }
+            return try? openAndExecuteReadOnlySQLite(at: url, immutable: true, body)
+        } else {
+            if let result = try? openAndExecuteReadOnlySQLite(at: url, immutable: true, body) {
+                return result
+            }
+            return try? openAndExecuteReadOnlySQLite(at: url, immutable: false, body)
         }
-        db.busyTimeout = 1.0
-        var map: [String: ConversationSummaryInfo] = [:]
-        guard let rows = try? db.prepare("SELECT conversation_id, title, workspace_uris FROM conversation_summaries") else {
-            return [:]
+    }
+
+    private static func openAndExecuteReadOnlySQLite<T>(
+        at url: URL,
+        immutable: Bool,
+        _ body: (OpaquePointer) throws -> T
+    ) throws -> T {
+        let uri = sqliteFileURI(for: url, immutable: immutable)
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
+        let openRC = sqlite3_open_v2(uri, &handle, flags, nil)
+        guard openRC == SQLITE_OK, let db = handle else {
+            if let handle { sqlite3_close(handle) }
+            throw SQLiteReadError.openFailed(openRC)
         }
-        for row in rows {
-            guard let id = row[0] as? String, !id.isEmpty else { continue }
-            let title = (row[1] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let workspaceRaw = (row[2] as? String) ?? ""
-            let workspacePath = Self.extractPrimaryWorkspacePath(from: workspaceRaw) ?? ""
-            map[id.lowercased()] = ConversationSummaryInfo(title: title, workspacePath: workspacePath)
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 1000)
+        return try body(db)
+    }
+
+    private static func sqliteFileURI(for url: URL, immutable: Bool) -> String {
+        let path = url.standardizedFileURL.path
+        let escaped = path
+            .replacingOccurrences(of: "%", with: "%25")
+            .replacingOccurrences(of: "?", with: "%3F")
+            .replacingOccurrences(of: "#", with: "%23")
+        return immutable ? "file:\(escaped)?mode=ro&immutable=1" : "file:\(escaped)?mode=ro"
+    }
+
+    private static func sqliteColumnText(_ stmt: OpaquePointer, index: Int32) -> String {
+        guard let cStr = sqlite3_column_text(stmt, index) else { return "" }
+        return String(cString: cStr)
+    }
+
+    private static func sqliteColumnBlob(_ stmt: OpaquePointer, index: Int32) -> Data? {
+        guard let ptr = sqlite3_column_blob(stmt, index) else { return nil }
+        let count = Int(sqlite3_column_bytes(stmt, index))
+        guard count > 0 else { return nil }
+        return Data(bytes: ptr, count: count)
+    }
+
+    private func loadConversationSummaries(forRoot agRoot: URL) -> [String: ConversationSummaryInfo] {
+        let dbURL = agRoot.appending(path: "conversation_summaries.db")
+        guard FileManager.default.fileExists(atPath: dbURL.path) else { return [:] }
+
+        return Self.withReadOnlySQLite(at: dbURL) { db in
+            // Inspect available columns so minimal schemas (e.g. tests or older versions) stay compatible.
+            var columns = Set<String>()
+            var pragmaStmt: OpaquePointer?
+            let pragmaRC = sqlite3_prepare_v2(db, "PRAGMA table_info(conversation_summaries)", -1, &pragmaStmt, nil)
+            guard pragmaRC == SQLITE_OK, let pragmaStmt else {
+                throw SQLiteReadError.prepareFailed(pragmaRC)
+            }
+            defer { sqlite3_finalize(pragmaStmt) }
+            while sqlite3_step(pragmaStmt) == SQLITE_ROW {
+                columns.insert(Self.sqliteColumnText(pragmaStmt, index: 1).lowercased())
+            }
+            guard columns.contains("conversation_id") else { return [:] }
+
+            let previewExpr = columns.contains("preview") ? "preview" : "''"
+            let agentExpr = columns.contains("agent_name") ? "agent_name" : "''"
+            let titleExpr = columns.contains("title") ? "title" : "''"
+            let wsExpr = columns.contains("workspace_uris") ? "workspace_uris" : "''"
+            let sql = "SELECT conversation_id, \(titleExpr), \(wsExpr), \(previewExpr), \(agentExpr) FROM conversation_summaries"
+
+            var stmt: OpaquePointer?
+            let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+            guard rc == SQLITE_OK, let stmt else {
+                throw SQLiteReadError.prepareFailed(rc)
+            }
+            defer { sqlite3_finalize(stmt) }
+
+            var map: [String: ConversationSummaryInfo] = [:]
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let id = Self.sqliteColumnText(stmt, index: 0)
+                guard !id.isEmpty else { continue }
+                let title = Self.sqliteColumnText(stmt, index: 1).trimmingCharacters(in: .whitespacesAndNewlines)
+                let workspaceRaw = Self.sqliteColumnText(stmt, index: 2)
+                let preview = Self.sqliteColumnText(stmt, index: 3).trimmingCharacters(in: .whitespacesAndNewlines)
+                let agentName = Self.sqliteColumnText(stmt, index: 4).trimmingCharacters(in: .whitespacesAndNewlines)
+                let workspacePath = Self.extractPrimaryWorkspacePath(from: workspaceRaw) ?? ""
+                map[id.lowercased()] = ConversationSummaryInfo(
+                    title: title,
+                    preview: preview,
+                    workspacePath: workspacePath,
+                    agentName: agentName
+                )
+            }
+            return map
+        } ?? [:]
+    }
+
+    private func parseConversationDatabase(
+        at dbURL: URL,
+        cutoff: Date?,
+        summary: ConversationSummaryInfo?
+    ) -> ToolSession? {
+        let fm = FileManager.default
+        let dbVals = try? dbURL.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+        var latestModDate = dbVals?.contentModificationDate
+        let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
+        if fm.fileExists(atPath: walURL.path),
+           let walMod = (try? walURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+            if let current = latestModDate {
+                latestModDate = max(current, walMod)
+            } else {
+                latestModDate = walMod
+            }
         }
-        return map
+        if let cutoff, let latestModDate, latestModDate < cutoff {
+            return nil
+        }
+
+        let summaryTitleClean: String? = {
+            guard let t = summary?.title, !t.isEmpty, !Self.isBoilerplateTitle(t) else { return nil }
+            return t
+        }()
+
+        struct DBParseResult {
+            var inputTokens = 0
+            var outputTokens = 0
+            var cacheReadTokens = 0
+            var model = ""
+            var stepTimestamps: [Date] = []
+            var hasSteps = false
+            var extractedPrompt = ""
+        }
+
+        let parsed: DBParseResult? = Self.withReadOnlySQLite(at: dbURL) { db in
+            var result = DBParseResult()
+
+            // 1. Read token usage and model from gen_metadata protobuf blobs.
+            var genStmt: OpaquePointer?
+            let genRC = sqlite3_prepare_v2(db, "SELECT data FROM gen_metadata", -1, &genStmt, nil)
+            if genRC == SQLITE_OK, let genStmt {
+                defer { sqlite3_finalize(genStmt) }
+                while sqlite3_step(genStmt) == SQLITE_ROW {
+                    guard let blob = Self.sqliteColumnBlob(genStmt, index: 0) else { continue }
+                    let usage = Self.decodeGenMetadataBlob(blob)
+                    result.inputTokens += usage.inputTokens
+                    result.outputTokens += usage.outputTokens
+                    result.cacheReadTokens += usage.cacheReadTokens
+                    if !usage.model.isEmpty {
+                        result.model = usage.model
+                    }
+                }
+            } else if genRC == SQLITE_CANTOPEN || genRC == SQLITE_IOERR || genRC == SQLITE_READONLY {
+                throw SQLiteReadError.prepareFailed(genRC)
+            }
+
+            // 2. Read earliest & latest step timestamps from steps.metadata.
+            var stepStmt: OpaquePointer?
+            let stepSQL = "SELECT metadata FROM steps WHERE idx = (SELECT MIN(idx) FROM steps) OR idx = (SELECT MAX(idx) FROM steps)"
+            let stepRC = sqlite3_prepare_v2(db, stepSQL, -1, &stepStmt, nil)
+            if stepRC == SQLITE_OK, let stepStmt {
+                defer { sqlite3_finalize(stepStmt) }
+                while sqlite3_step(stepStmt) == SQLITE_ROW {
+                    result.hasSteps = true
+                    if let blob = Self.sqliteColumnBlob(stepStmt, index: 0),
+                       let ts = Self.decodeStepMetadataTimestamp(blob) {
+                        result.stepTimestamps.append(ts)
+                    }
+                }
+            } else if stepRC == SQLITE_CANTOPEN || stepRC == SQLITE_IOERR || stepRC == SQLITE_READONLY {
+                throw SQLiteReadError.prepareFailed(stepRC)
+            }
+
+            // 3. Only extract prompt text from step_payload when summary title is missing/boilerplate.
+            if summaryTitleClean == nil && result.hasSteps {
+                var userStmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, "SELECT step_payload FROM steps WHERE step_type = 14 ORDER BY idx LIMIT 1", -1, &userStmt, nil) == SQLITE_OK,
+                   let userStmt {
+                    defer { sqlite3_finalize(userStmt) }
+                    if sqlite3_step(userStmt) == SQLITE_ROW,
+                       let blob = Self.sqliteColumnBlob(userStmt, index: 0),
+                       let rawPrompt = Self.decodeUserInputStepPayload(blob) {
+                        result.extractedPrompt = Self.extractUserPromptTitle(from: rawPrompt)
+                    }
+                }
+
+                if result.extractedPrompt.isEmpty {
+                    var msgStmt: OpaquePointer?
+                    if sqlite3_prepare_v2(db, "SELECT step_payload FROM steps WHERE step_type = 101 ORDER BY idx LIMIT 1", -1, &msgStmt, nil) == SQLITE_OK,
+                       let msgStmt {
+                        defer { sqlite3_finalize(msgStmt) }
+                        if sqlite3_step(msgStmt) == SQLITE_ROW,
+                           let blob = Self.sqliteColumnBlob(msgStmt, index: 0),
+                           let rawMsg = Self.decodeSubagentMessageStepPayload(blob) {
+                            result.extractedPrompt = Self.extractUserPromptTitle(from: rawMsg)
+                        }
+                    }
+                }
+            }
+
+            return result
+        }
+
+        guard let parsed else { return nil }
+
+        let totalAllTokens = parsed.inputTokens + parsed.outputTokens + parsed.cacheReadTokens
+        if totalAllTokens == 0 && !parsed.hasSteps {
+            return nil
+        }
+
+        let startDate = parsed.stepTimestamps.min() ?? dbVals?.creationDate ?? latestModDate
+        guard let startDate else { return nil }
+        let endDate = parsed.stepTimestamps.max() ?? latestModDate ?? startDate
+        if let cutoff, endDate < cutoff, (latestModDate ?? endDate) < cutoff {
+            return nil
+        }
+
+        let summaryPreviewClean: String? = {
+            guard let p = summary?.preview, !p.isEmpty else { return nil }
+            let cleaned = Self.extractUserPromptTitle(from: p)
+            return cleaned.isEmpty ? nil : cleaned
+        }()
+
+        let agentFallback: String? = {
+            guard let name = summary?.agentName, !name.isEmpty else { return nil }
+            return "Subagent (\(name))"
+        }()
+
+        let resolvedTitle = summaryTitleClean
+            ?? (!parsed.extractedPrompt.isEmpty ? parsed.extractedPrompt : nil)
+            ?? summaryPreviewClean
+            ?? agentFallback
+            ?? (summary?.title.isEmpty == false ? summary?.title : nil)
+            ?? ""
+
+        if totalAllTokens == 0 && resolvedTitle.isEmpty {
+            return nil
+        }
+
+        let stem = dbURL.deletingPathExtension().lastPathComponent
+        let sessionID = UUID(uuidString: stem) ?? Self.sessionID(for: dbURL)
+
+        return ToolSession(
+            id: sessionID,
+            tool: .antigravity,
+            startedAt: startDate,
+            endedAt: endDate,
+            inputTokens: parsed.inputTokens,
+            outputTokens: parsed.outputTokens,
+            cacheReadTokens: parsed.cacheReadTokens,
+            taskDescription: resolvedTitle,
+            model: parsed.model,
+            cwd: summary?.workspacePath ?? ""
+        )
+    }
+
+    // MARK: - Lightweight Protobuf Wire Decoding for conversations/*.db
+
+    private struct ProtobufField {
+        let number: Int
+        let wireType: Int
+        let varint: UInt64
+        let bytes: Data
+    }
+
+    private static func parseProtobufFields(_ data: Data) -> [ProtobufField] {
+        var fields: [ProtobufField] = []
+        data.withUnsafeBytes { raw in
+            let buf = raw.bindMemory(to: UInt8.self)
+            var idx = 0
+            let count = buf.count
+
+            func readVarint() -> UInt64? {
+                var value: UInt64 = 0
+                var shift: UInt64 = 0
+                while idx < count {
+                    let byte = buf[idx]
+                    idx += 1
+                    value |= UInt64(byte & 0x7F) << shift
+                    if (byte & 0x80) == 0 { return value }
+                    shift += 7
+                    if shift >= 64 { return nil }
+                }
+                return nil
+            }
+
+            while idx < count {
+                guard let key = readVarint() else { break }
+                let fieldNumber = Int(key >> 3)
+                let wireType = Int(key & 0x07)
+                switch wireType {
+                case 0:
+                    guard let val = readVarint() else { return }
+                    fields.append(ProtobufField(number: fieldNumber, wireType: 0, varint: val, bytes: Data()))
+                case 1:
+                    guard idx + 8 <= count else { return }
+                    idx += 8
+                case 2:
+                    guard let len64 = readVarint(), len64 <= UInt64(count - idx) else { return }
+                    let len = Int(len64)
+                    let slice = Data(bytes: buf.baseAddress!.advanced(by: idx), count: len)
+                    idx += len
+                    fields.append(ProtobufField(number: fieldNumber, wireType: 2, varint: 0, bytes: slice))
+                case 5:
+                    guard idx + 4 <= count else { return }
+                    idx += 4
+                default:
+                    return
+                }
+            }
+        }
+        return fields
+    }
+
+    static func decodeGenMetadataBlob(_ data: Data) -> (inputTokens: Int, outputTokens: Int, cacheReadTokens: Int, model: String) {
+        var inputTokens = 0
+        var outputTokens = 0
+        var cacheReadTokens = 0
+        var model = ""
+        for outer in parseProtobufFields(data) where outer.number == 1 && outer.wireType == 2 {
+            for inner in parseProtobufFields(outer.bytes) {
+                if inner.number == 4 && inner.wireType == 2 {
+                    for usage in parseProtobufFields(inner.bytes) where usage.wireType == 0 {
+                        switch usage.number {
+                        case 2: inputTokens += Int(min(usage.varint, UInt64(Int.max)))
+                        case 3: outputTokens += Int(min(usage.varint, UInt64(Int.max)))
+                        case 5: cacheReadTokens += Int(min(usage.varint, UInt64(Int.max)))
+                        default: break
+                        }
+                    }
+                } else if inner.number == 19 && inner.wireType == 2,
+                          let decoded = String(data: inner.bytes, encoding: .utf8),
+                          !decoded.isEmpty {
+                    model = decoded
+                }
+            }
+        }
+        return (inputTokens, outputTokens, cacheReadTokens, model)
+    }
+
+    static func decodeStepMetadataTimestamp(_ data: Data) -> Date? {
+        for field in parseProtobufFields(data) where field.number == 1 && field.wireType == 2 {
+            var seconds: UInt64 = 0
+            var nanos: UInt64 = 0
+            for tsField in parseProtobufFields(field.bytes) where tsField.wireType == 0 {
+                if tsField.number == 1 { seconds = tsField.varint }
+                else if tsField.number == 2 { nanos = tsField.varint }
+            }
+            // Guard against zero/sentinel timestamps (e.g. 0001-01-01) or corrupt varints.
+            if seconds > 1_000_000_000 && seconds < 4_102_444_800 {
+                let fractional = nanos < 1_000_000_000 ? Double(nanos) / 1_000_000_000.0 : 0
+                return Date(timeIntervalSince1970: TimeInterval(seconds) + fractional)
+            }
+        }
+        return nil
+    }
+
+    static func decodeUserInputStepPayload(_ data: Data) -> String? {
+        for field in parseProtobufFields(data) where field.number == 19 && field.wireType == 2 {
+            for inner in parseProtobufFields(field.bytes) where inner.number == 2 && inner.wireType == 2 {
+                if let str = String(data: inner.bytes, encoding: .utf8), !str.isEmpty {
+                    return str
+                }
+            }
+        }
+        return nil
+    }
+
+    static func decodeSubagentMessageStepPayload(_ data: Data) -> String? {
+        for field in parseProtobufFields(data) where field.number == 114 && field.wireType == 2 {
+            for inner in parseProtobufFields(field.bytes) where inner.number == 1 && inner.wireType == 2 {
+                if let str = String(data: inner.bytes, encoding: .utf8), !str.isEmpty {
+                    return str
+                }
+            }
+        }
+        return nil
     }
 
     static func extractPrimaryWorkspacePath(from workspaceURIsJSON: String) -> String? {
@@ -440,22 +932,44 @@ actor AntigravityParser {
     }
 
     static func extractUserPromptTitle(from rawContent: String) -> String {
-        var extracted: String?
-        if let startRange = rawContent.range(of: "<user_request>", options: .caseInsensitive),
-           let endRange = rawContent.range(of: "</user_request>", options: .caseInsensitive, range: startRange.upperBound..<rawContent.endIndex) {
-            let inner = String(rawContent[startRange.upperBound..<endRange.lowerBound])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty {
-                extracted = inner
-            }
-        }
-        var candidate = extracted ?? rawContent
+        var candidate = rawContent
 
-        // Strip wrapper blocks (case-insensitive) when present.
+        // Strip wrapper blocks (case-insensitive) before unwrapping nested <user_request> tags.
         for tag in ["t3_code_instructions", "runtime_info", "additional_metadata", "user_settings_change"] {
             while let s = candidate.range(of: "<\(tag)>", options: .caseInsensitive),
                   let e = candidate.range(of: "</\(tag)>", options: .caseInsensitive, range: s.upperBound..<candidate.endIndex) {
                 candidate.removeSubrange(s.lowerBound..<e.upperBound)
+            }
+        }
+
+        // Iteratively unwrap the innermost <user_request>...</user_request> pair (handles nested <USER_REQUEST> + <user_request>).
+        while let endRange = candidate.range(of: "</user_request>", options: .caseInsensitive),
+              let startRange = candidate.range(of: "<user_request>", options: [.caseInsensitive, .backwards], range: candidate.startIndex..<endRange.lowerBound) {
+            let inner = String(candidate[startRange.upperBound..<endRange.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty {
+                candidate = inner
+            } else {
+                candidate.removeSubrange(startRange.lowerBound..<endRange.upperBound)
+            }
+        }
+
+        // Handle truncated opening wrapper tags (e.g. truncated transcript.jsonl lines or legacy DB rows).
+        candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let leading = candidate.range(of: "<user_request>", options: [.caseInsensitive, .anchored]) {
+            candidate.removeSubrange(leading)
+            candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if candidate.range(of: "<t3_code_instructions>", options: [.caseInsensitive, .anchored]) != nil {
+            return ""
+        }
+
+        // Unwrap subagent `[Message] timestamp=... sender=... priority=... content=...` envelope.
+        if candidate.hasPrefix("[Message] "),
+           let contentRange = candidate.range(of: " content=") {
+            let tail = String(candidate[contentRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty {
+                candidate = tail
             }
         }
 
