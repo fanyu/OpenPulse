@@ -409,7 +409,7 @@ private struct CodexProviderAccounts: View {
                 ProviderEmptyState(
                     icon: "person.badge.plus",
                     title: "尚无 Codex 账号",
-                    description: "点击「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。"
+                    description: "点按「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。"
                 )
             } else {
                 ForEach(accounts) { account in
@@ -962,7 +962,7 @@ struct AntigravityProviderContent: View {
                         ProviderEmptyState(
                             icon: "person.badge.plus",
                             title: "尚未获取账号额度",
-                            description: "点击「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。"
+                            description: "点按「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。"
                         )
                     }
                 } else {

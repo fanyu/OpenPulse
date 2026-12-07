@@ -5214,7 +5214,7 @@
         }
       }
     },
-    "尚未发现本地会话目录，点击「重新发现」或「添加目录」开始扫描。": {
+    "尚未发现本地会话目录，点按「重新发现」或「添加目录」开始扫描。": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -5225,7 +5225,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未发现本地会话目录，点击「重新发现」或「添加目录」开始扫描。"
+            "value": "尚未发现本地会话目录，点按「重新发现」或「添加目录」开始扫描。"
           }
         }
       }
@@ -10323,7 +10323,7 @@
         }
       }
     },
-    "点击「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。": {
+    "点按「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -10334,12 +10334,12 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。"
+            "value": "点按「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。"
           }
         }
       }
     },
-    "点击「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。": {
+    "点按「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -10350,12 +10350,12 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。"
+            "value": "点按「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。"
           }
         }
       }
     },
-    "点击录制": {
+    "点按以录制": {
       "extractionState": "stale",
       "localizations": {
         "en": {
@@ -10367,7 +10367,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击录制"
+            "value": "点按以录制"
           }
         }
       }

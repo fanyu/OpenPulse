@@ -38,7 +38,7 @@ struct WidgetPreviewSheet: View {
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
-                    sectionHeader(title: "多账号额度监控", subtitle: "点击小组件顶部的 5H / 7D 按钮可直接切换统计周期（Antigravity 仅看 Gemini）")
+                    sectionHeader(title: "多账号额度监控", subtitle: "轻点小组件顶部的 5H / 7D 按钮可直接切换统计周期（Antigravity 仅看 Gemini）")
 
                     if let agCard = effectiveSnapshot.card(for: .antigravity) ?? effectiveSnapshot.card(for: .codex) {
                         let agAccent = agCard.tool.brandAccentColor(for: colorScheme)
@@ -46,7 +46,7 @@ struct WidgetPreviewSheet: View {
                             width: nil,
                             height: 164,
                             accent: agAccent,
-                            label: "中号 4×2 · 多账号竖向液位柱（点击顶部 5H/7D 可切换）"
+                            label: "中号 4×2 · 多账号竖向液位柱（轻点顶部 5H/7D 可切换）"
                         ) {
                             MultiAccountFiveHourMediumContent(
                                 tool: agCard.tool,
@@ -140,12 +140,12 @@ struct WidgetPreviewSheet: View {
                         }
                     }
 
-                    sectionHeader(title: "如何添加到桌面或锁屏", subtitle: "数据通过 iCloud 自动同步，支持点击刷新")
+                    sectionHeader(title: "如何添加到桌面或锁屏", subtitle: "数据通过 iCloud 自动同步，支持轻点刷新")
 
                     VStack(alignment: .leading, spacing: 10) {
                         guideRow(icon: "plus.app", title: "主屏幕小组件", detail: "长按主屏幕空白处 → 点左上角「+」→ 搜索 OpenPulse，选择全览或单工具组件。")
                         guideRow(icon: "lock.iphone", title: "锁屏小组件", detail: "长按锁屏 → 自定义 → 添加圆形进度环、矩形双窗口或顶部行内提示。")
-                        guideRow(icon: "arrow.triangle.2.circlepath", title: "自动保持最新", detail: "Mac 端每次同步配额都会写入 iCloud；也可直接点击小组件右上角按钮手动刷新。")
+                        guideRow(icon: "arrow.triangle.2.circlepath", title: "自动保持最新", detail: "Mac 端每次同步配额都会写入 iCloud；也可直接轻点小组件右上角按钮手动刷新。")
                     }
                     .padding(14)
                     .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))

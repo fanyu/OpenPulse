@@ -22,7 +22,7 @@ struct OpenPulseAccountsWidget: Widget {
             MultiAccountWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("多账号额度监控")
-        .description("一屏并排查看全部账号额度，点击顶部 5H / 7D 按钮即时切换（Antigravity 仅显示 Gemini，支持 Codex 多账号）。")
+        .description("一屏并排查看全部账号额度，轻点顶部 5H / 7D 按钮即时切换（Antigravity 仅显示 Gemini，支持 Codex 多账号）。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }

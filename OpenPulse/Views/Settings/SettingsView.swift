@@ -824,7 +824,7 @@ struct SettingsView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
-                        Text("尚未发现本地会话目录，点击「重新发现」或「添加目录」开始扫描。")
+                        Text("尚未发现本地会话目录，点按「重新发现」或「添加目录」开始扫描。")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         Spacer()

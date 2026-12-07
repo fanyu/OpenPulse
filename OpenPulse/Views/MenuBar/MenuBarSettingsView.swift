@@ -865,7 +865,7 @@ struct MenuBarHotkeySettings: View {
                         Button {
                             GlobalHotkeyService.shared.startRecording()
                         } label: {
-                            Text(hotkeyModifiers == 0 ? String(localized: "点击录制") : hotkeyLabel)
+                            Text(hotkeyModifiers == 0 ? String(localized: "点按以录制") : hotkeyLabel)
                                 .font(.system(size: 12, weight: .medium, design: hotkeyModifiers == 0 ? .default : .monospaced))
                                 .padding(.horizontal, 10)
                                 .frame(height: 28)
