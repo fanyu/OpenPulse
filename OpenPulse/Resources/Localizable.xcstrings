@@ -12768,7 +12768,7 @@
         }
       }
     },
-    "还没有 Codex 账号": {
+    "尚无 Codex 账号": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -12780,23 +12780,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没有 Codex 账号"
-          }
-        }
-      }
-    },
-    "还没有 Codex 账号。先导入当前 `~/.codex/auth.json`，或者直接新增 OpenAI 登录。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Codex accounts yet. Import the current `~/.codex/auth.json`, or add an OpenAI login directly."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有 Codex 账号。先导入当前 `~/.codex/auth.json`，或者直接新增 OpenAI 登录。"
+            "value": "尚无 Codex 账号"
           }
         }
       }

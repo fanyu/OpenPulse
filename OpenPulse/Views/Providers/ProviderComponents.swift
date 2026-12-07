@@ -408,7 +408,7 @@ private struct CodexProviderAccounts: View {
             if accounts.isEmpty {
                 ProviderEmptyState(
                     icon: "person.badge.plus",
-                    title: "还没有 Codex 账号",
+                    title: "尚无 Codex 账号",
                     description: "点击「新增 OpenAI 登录」，或直接导入当前本机已登录的 Codex 账号。"
                 )
             } else {
