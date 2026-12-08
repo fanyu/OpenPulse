@@ -597,6 +597,50 @@ struct LocalQuotaRefreshRegressionTests {
         #expect(publications == 1)
     }
 
+    @Test func removeAntigravityAccountUpdatesRemainingAndClearsLastAccount() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let first = antigravityAccount(email: "synthetic-a@example.invalid", remaining: 0.8)
+        let second = antigravityAccount(email: "synthetic-b@example.invalid", remaining: 0.2)
+        fixture.defaults.set(try JSONEncoder().encode([first, second]), forKey: "cached.antigravityAccountsData")
+        let observedAt = Date(timeIntervalSince1970: 8_000)
+        let context = ModelContext(fixture.container)
+        let quota = QuotaRecord(tool: .antigravity, remaining: 20, total: 100, unit: .requests)
+        quota.updatedAt = observedAt
+        context.insert(quota)
+        try context.save()
+
+        let service = makeService(
+            fixture,
+            restoreCachedSnapshots: true,
+            antigravityQuotaFetch: {
+                AGQuotaFetchResult(
+                    accounts: [],
+                    orderedEmails: [first.email, second.email],
+                    accountErrors: [second.email: "Antigravity API error: Token refresh HTTP 400"]
+                )
+            }
+        ) { _ in }
+
+        await service.refreshTool(.antigravity)
+        #expect(service.latestAntigravityAccountErrors[second.email] == "Antigravity API error: Token refresh HTTP 400")
+
+        await service.removeAntigravityAccount(email: second.email)
+        #expect(service.latestAntigravityAccounts?.map(\.email) == [first.email])
+        #expect(service.latestAntigravityAccountErrors[second.email] == nil)
+        let remainingQuota = try #require(try ModelContext(fixture.container).fetch(FetchDescriptor<QuotaRecord>()).first)
+        #expect(remainingQuota.remaining == 80)
+        #expect(remainingQuota.updatedAt == observedAt)
+        let remainingCache = try #require(fixture.defaults.data(forKey: "cached.antigravityAccountsData"))
+        #expect(try JSONDecoder().decode([AGAccountQuota].self, from: remainingCache).map(\.email) == [first.email])
+
+        await service.removeAntigravityAccount(email: first.email)
+        #expect(service.latestAntigravityAccounts == nil)
+        #expect(service.latestAntigravityAccountErrors.isEmpty)
+        #expect(fixture.defaults.data(forKey: "cached.antigravityAccountsData") == nil)
+        #expect(try ModelContext(fixture.container).fetchCount(FetchDescriptor<QuotaRecord>()) == 0)
+    }
+
     @Test func backgroundMenuBarModeSkipsLocalSessionScanUntilMainWindowOpens() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }

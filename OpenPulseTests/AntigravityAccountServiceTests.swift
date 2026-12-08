@@ -19,6 +19,98 @@ struct AntigravityAccountServiceTests {
     @Test func keychainKeyFormatsEmail() {
         #expect(AntigravityAccountService.keychainKey(email: "x@y.com") == "antigravity_refresh_x@y.com")
     }
+
+    @Test func authorizeURLIncludesLoginHintOnlyWhenProvided() throws {
+        let withHint = AntigravityAccountService.makeAuthorizeURL(
+            redirectURI: "http://127.0.0.1:8123/callback",
+            challenge: "challenge-value",
+            state: "state-value",
+            loginHint: "  user@example.invalid  "
+        )
+        let withHintItems = try #require(URLComponents(url: withHint, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(withHintItems.first(where: { $0.name == "login_hint" })?.value == "user@example.invalid")
+        #expect(withHintItems.first(where: { $0.name == "prompt" })?.value == "consent")
+        #expect(withHintItems.first(where: { $0.name == "access_type" })?.value == "offline")
+
+        let withoutHint = AntigravityAccountService.makeAuthorizeURL(
+            redirectURI: "http://127.0.0.1:8123/callback",
+            challenge: "challenge-value",
+            state: "state-value",
+            loginHint: "   "
+        )
+        let withoutHintItems = try #require(URLComponents(url: withoutHint, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(withoutHintItems.contains(where: { $0.name == "login_hint" }) == false)
+    }
+
+    @Test func listAndTrashLocalAuthFilesMatchesEmailAndLeavesOthersUntouched() async throws {
+        let proxyDir = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-AG-Proxy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: proxyDir) }
+        try FileManager.default.createDirectory(at: proxyDir, withIntermediateDirectories: true)
+
+        let jsonMatched = proxyDir.appending(path: "antigravity-custom.json")
+        try Data(#"{"access_token":"tok","email":"target@example.invalid"}"#.utf8).write(to: jsonMatched)
+
+        let filenameMatched = proxyDir.appending(path: "antigravity-target_example_invalid.json")
+        try Data(#"{"access_token":"tok"}"#.utf8).write(to: filenameMatched)
+
+        let otherAccount = proxyDir.appending(path: "antigravity-other_example_invalid.json")
+        try Data(#"{"access_token":"tok","email":"other@example.invalid"}"#.utf8).write(to: otherAccount)
+
+        let unrelated = proxyDir.appending(path: "github-copilot-user.json")
+        try Data(#"{"access_token":"tok"}"#.utf8).write(to: unrelated)
+
+        final class TrashedRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var urls: [URL] = []
+            func record(_ url: URL) throws {
+                try FileManager.default.removeItem(at: url)
+                lock.withLock { urls.append(url) }
+            }
+            var recordedNames: Set<String> {
+                lock.withLock { Set(urls.map(\.lastPathComponent)) }
+            }
+        }
+        let recorder = TrashedRecorder()
+        let service = AntigravityAccountService(
+            storeURL: proxyDir.appending(path: "store.json"),
+            proxyDir: proxyDir,
+            credentialOperations: AGCredentialStorageFixture().operations,
+            trashItem: { try recorder.record($0) }
+        )
+
+        #expect(await service.listLocalAuthEmails() == ["target@example.invalid", "other@example.invalid"])
+
+        let trashedCount = try await service.trashLocalAuthFiles(email: "TARGET@example.invalid")
+        #expect(trashedCount == 2)
+        #expect(recorder.recordedNames == ["antigravity-custom.json", "antigravity-target_example_invalid.json"])
+        #expect(await service.listLocalAuthEmails() == ["other@example.invalid"])
+        #expect(FileManager.default.fileExists(atPath: otherAccount.path))
+        #expect(FileManager.default.fileExists(atPath: unrelated.path))
+    }
+
+    @Test func trashLocalAuthFilesWrapsErrors() async throws {
+        let proxyDir = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-AG-ProxyFail-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: proxyDir) }
+        try FileManager.default.createDirectory(at: proxyDir, withIntermediateDirectories: true)
+
+        let file = proxyDir.appending(path: "antigravity-target_example_invalid.json")
+        try Data(#"{"access_token":"tok","email":"target@example.invalid"}"#.utf8).write(to: file)
+
+        let service = AntigravityAccountService(
+            storeURL: proxyDir.appending(path: "store.json"),
+            proxyDir: proxyDir,
+            credentialOperations: AGCredentialStorageFixture().operations,
+            trashItem: { _ in throw AGAccountFixtureError.writeFailure }
+        )
+
+        do {
+            _ = try await service.trashLocalAuthFiles(email: "target@example.invalid")
+            Issue.record("Expected localAuthDeleteFailed")
+        } catch AntigravityAccountService.ServiceError.localAuthDeleteFailed {
+            // Expected wrapped error
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
 }
 
 struct KeychainStorePreservationTests {

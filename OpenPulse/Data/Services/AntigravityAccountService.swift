@@ -7,8 +7,10 @@ actor AntigravityAccountService {
     private let session: URLSession
     private let supportDir: URL
     private let storeURL: URL
+    private let proxyDir: URL
     private let credentialOperations: CredentialOperations
     private let writeStoreData: @Sendable (Data, URL) throws -> Void
+    private let trashItem: @Sendable (URL) throws -> Void
 
     struct CredentialOperations: Sendable {
         let retrieve: @Sendable (String) throws -> String?
@@ -28,35 +30,70 @@ actor AntigravityAccountService {
         fileManager: FileManager = .default,
         session: URLSession = .shared,
         storeURL: URL? = nil,
+        proxyDir: URL = URL.homeDirectory.appending(path: ".cli-proxy-api"),
         credentialOperations: CredentialOperations = .keychain,
-        writeStoreData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+        writeStoreData: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) },
+        trashItem: @escaping @Sendable (URL) throws -> Void = { url in
+            var resultingURL: NSURL?
+            try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+        }
     ) {
         self.fileManager = fileManager
         self.session = session
         let resolvedStoreURL = storeURL ?? URL.homeDirectory.appending(path: ".openpulse/antigravity-accounts.json")
         self.storeURL = resolvedStoreURL
         supportDir = resolvedStoreURL.deletingLastPathComponent()
+        self.proxyDir = proxyDir
         self.credentialOperations = credentialOperations
         self.writeStoreData = writeStoreData
+        self.trashItem = trashItem
     }
 
     static func keychainKey(email: String) -> String { "antigravity_refresh_\(email)" }
 
     func listAccounts() async throws -> [AGStoredAccount] { try loadStore() }
 
+    func listLocalAuthEmails() -> Set<String> {
+        Set(AntigravityParser.localProxyAuthFiles(in: proxyDir).map(\.email))
+    }
+
     func deleteAccount(email: String) async throws {
         var store = try loadStore()
-        store.removeAll { $0.email == email }
+        let matchingEmails = store
+            .filter { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            .map(\.email)
+        store.removeAll { $0.email.caseInsensitiveCompare(email) == .orderedSame }
         // Keep the credential usable if the durable account-list update fails.
         try saveStore(store)
-        try credentialOperations.delete(Self.keychainKey(email: email))
+        var keysToDelete = Set(matchingEmails.map { Self.keychainKey(email: $0) })
+        keysToDelete.insert(Self.keychainKey(email: email))
+        for key in keysToDelete.sorted() {
+            try credentialOperations.delete(key)
+        }
+    }
+
+    @discardableResult
+    func trashLocalAuthFiles(email: String) throws -> Int {
+        let matchingFiles = AntigravityParser.localProxyAuthFiles(in: proxyDir)
+            .filter { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            .map(\.url)
+        var trashedCount = 0
+        for file in matchingFiles {
+            do {
+                try trashItem(file)
+                trashedCount += 1
+            } catch {
+                throw ServiceError.localAuthDeleteFailed(error.localizedDescription)
+            }
+        }
+        return trashedCount
     }
 
     func refreshToken(for email: String) async -> String? {
         try? credentialOperations.retrieve(Self.keychainKey(email: email))
     }
 
-    func addAccountViaOAuth(timeoutSeconds: TimeInterval = 600) async throws -> AGStoredAccount {
+    func addAccountViaOAuth(loginHint: String? = nil, timeoutSeconds: TimeInterval = 600) async throws -> AGStoredAccount {
         let verifier = OAuthPKCE.randomBase64URL(byteCount: 32)
         let challenge = OAuthPKCE.sha256Base64URL(verifier)
         let state = OAuthPKCE.randomBase64URL(byteCount: 32)
@@ -64,7 +101,12 @@ actor AntigravityAccountService {
         let (server, port) = try await makeCallbackServer(callback: callback, verifier: verifier, state: state)
         defer { server.stop() }
         let redirectURI = "http://127.0.0.1:\(port)/callback"
-        let authorizeURL = makeAuthorizeURL(redirectURI: redirectURI, challenge: challenge, state: state)
+        let authorizeURL = Self.makeAuthorizeURL(
+            redirectURI: redirectURI,
+            challenge: challenge,
+            state: state,
+            loginHint: loginHint
+        )
 
         guard NSWorkspace.shared.open(authorizeURL) else { throw ServiceError.openFailed }
 
@@ -157,9 +199,14 @@ actor AntigravityAccountService {
         throw lastError ?? ServiceError.callbackFailed("无法启动本地回调服务。")
     }
 
-    private func makeAuthorizeURL(redirectURI: String, challenge: String, state: String) -> URL {
+    static func makeAuthorizeURL(
+        redirectURI: String,
+        challenge: String,
+        state: String,
+        loginHint: String? = nil
+    ) -> URL {
         var c = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
-        c.queryItems = [
+        var items: [URLQueryItem] = [
             .init(name: "response_type", value: "code"),
             .init(name: "client_id", value: AntigravityOAuth.clientId),
             .init(name: "redirect_uri", value: redirectURI),
@@ -170,6 +217,10 @@ actor AntigravityAccountService {
             .init(name: "access_type", value: "offline"),
             .init(name: "prompt", value: "consent"),
         ]
+        if let hint = loginHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+            items.append(.init(name: "login_hint", value: hint))
+        }
+        c.queryItems = items
         return c.url!
     }
 
@@ -246,6 +297,7 @@ actor AntigravityAccountService {
         case openFailed, noRefreshToken, stateMismatch, callbackFailed(String)
         case metadataReadFailed, metadataSaveFailed, credentialRestoreFailed
         case metadataSaveFailedWithLegacyCleanupFailure(Int32)
+        case localAuthDeleteFailed(String)
         var errorDescription: String? {
             switch self {
             case .openFailed: "无法打开浏览器完成 Google 登录。"
@@ -257,6 +309,8 @@ actor AntigravityAccountService {
             case .credentialRestoreFailed: String(localized: "账号信息保存失败，且原授权恢复失败。请重新登录该账号。")
             case .metadataSaveFailedWithLegacyCleanupFailure(let status):
                 String(localized: "账号信息保存失败，原授权已恢复，但旧授权清理失败（\(status)）。")
+            case .localAuthDeleteFailed(let detail):
+                String(localized: "无法将本地授权文件移至废纸篓：\(detail)")
             }
         }
     }

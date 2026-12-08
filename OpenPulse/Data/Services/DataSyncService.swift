@@ -86,7 +86,9 @@ final class DataSyncService {
                 upsertQuota(antigravityAggregateQuota(from: merged), context: context)
                 try saveUsageContext(context)
                 latestAntigravityAccounts = merged
-                latestAntigravityAccountErrors.removeValue(forKey: email)
+                for key in latestAntigravityAccountErrors.keys where key.caseInsensitiveCompare(email) == .orderedSame {
+                    latestAntigravityAccountErrors.removeValue(forKey: key)
+                }
                 Self.persistAntigravityAccountsCache(merged, defaults: cacheDefaults)
                 return true
             } catch {
@@ -96,6 +98,45 @@ final class DataSyncService {
                 throw error
             }
         }
+    }
+
+    func removeAntigravityAccount(email: String) async {
+        for key in refreshingAntigravityAccountEmails where key.caseInsensitiveCompare(email) == .orderedSame {
+            refreshingAntigravityAccountEmails.remove(key)
+        }
+        for key in latestAntigravityAccountErrors.keys where key.caseInsensitiveCompare(email) == .orderedSame {
+            latestAntigravityAccountErrors.removeValue(forKey: key)
+        }
+
+        let remaining = (latestAntigravityAccounts ?? []).filter {
+            $0.email.caseInsensitiveCompare(email) != .orderedSame
+        }
+
+        let context = makeWriteContext()
+        let toolRaw = Tool.antigravity.rawValue
+        let desc = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == toolRaw && $0.accountKey == nil })
+        if remaining.isEmpty {
+            latestAntigravityAccounts = nil
+            cacheDefaults.removeObject(forKey: "cached.antigravityAccountsData")
+            if let existing = try? context.fetch(desc) {
+                for record in existing {
+                    context.delete(record)
+                }
+            }
+            states[.antigravity].reset()
+            failureGates[.antigravity]?.reset()
+        } else {
+            latestAntigravityAccounts = remaining
+            Self.persistAntigravityAccountsCache(remaining, defaults: cacheDefaults)
+            let observedAt = (try? context.fetch(desc).first?.updatedAt) ?? Date()
+            upsertQuota(antigravityAggregateQuota(from: remaining, observedAt: observedAt), context: context)
+            if latestAntigravityAccountErrors.isEmpty {
+                states[.antigravity].clearError()
+                failureGates[.antigravity]?.reset()
+            }
+        }
+        try? saveUsageContext(context)
+        await scheduleQuotaSnapshotPublishIfNeeded()
     }
 
     /// Default background poll intervals per tool (seconds).
@@ -912,22 +953,24 @@ final class DataSyncService {
                 refreshed: result.accounts,
                 orderedEmails: result.orderedEmails
             )
-            // A partial response includes older retained accounts. Do not give the
-            // aggregate a new observation time until every credentialed account succeeds.
-            let observedAt: Date
-            if failedEmails.isEmpty {
-                observedAt = Date()
-            } else {
-                let toolRaw = Tool.antigravity.rawValue
-                var previous = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == toolRaw && $0.accountKey == nil })
-                previous.fetchLimit = 1
-                observedAt = try context.fetch(previous).first?.updatedAt ?? .distantPast
+            if !mergedAccounts.isEmpty {
+                // A partial response includes older retained accounts. Do not give the
+                // aggregate a new observation time until every credentialed account succeeds.
+                let observedAt: Date
+                if failedEmails.isEmpty {
+                    observedAt = Date()
+                } else {
+                    let toolRaw = Tool.antigravity.rawValue
+                    var previous = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == toolRaw && $0.accountKey == nil })
+                    previous.fetchLimit = 1
+                    observedAt = try context.fetch(previous).first?.updatedAt ?? .distantPast
+                }
+                upsertQuota(antigravityAggregateQuota(from: mergedAccounts, observedAt: observedAt), context: context)
+                try saveUsageContext(context)
+                latestAntigravityAccounts = mergedAccounts
+                Self.persistAntigravityAccountsCache(mergedAccounts, defaults: cacheDefaults)
             }
-            upsertQuota(antigravityAggregateQuota(from: mergedAccounts, observedAt: observedAt), context: context)
-            try saveUsageContext(context)
-            latestAntigravityAccounts = mergedAccounts
             latestAntigravityAccountErrors = nextErrors
-            Self.persistAntigravityAccountsCache(mergedAccounts, defaults: cacheDefaults)
             if !failedEmails.isEmpty {
                 let detail = failedEmails.compactMap { nextErrors[$0] }.first
                 let summary = detail.map {

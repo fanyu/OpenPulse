@@ -3901,6 +3901,22 @@
         }
       }
     },
+    "删除账号并将本地授权文件移至废纸篓": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove account and move local auth file to Trash"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除账号并将本地授权文件移至废纸篓"
+          }
+        }
+      }
+    },
     "刷新同步": {
       "extractionState": "stale",
       "localizations": {
@@ -5165,6 +5181,38 @@
         }
       }
     },
+    "将删除 %@ 已保存的 OAuth 授权，并将对应的本地授权文件移至系统废纸篓。可在系统废纸篓找回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved OAuth credentials for %@ will be removed, and its local auth file will be moved to the Trash. You can restore it from the Trash."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将删除 %@ 已保存的 OAuth 授权，并将对应的本地授权文件移至系统废纸篓。可在系统废纸篓找回。"
+          }
+        }
+      }
+    },
+    "将把 %@ 对应的本地授权文件移至系统废纸篓，并从 OpenPulse 中移除该账号。可在系统废纸篓找回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local auth file for %@ will be moved to the Trash and the account will be removed from OpenPulse. You can restore it from the Trash."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将把 %@ 对应的本地授权文件移至系统废纸篓，并从 OpenPulse 中移除该账号。可在系统废纸篓找回。"
+          }
+        }
+      }
+    },
     "小时": {
       "extractionState": "manual",
       "localizations": {
@@ -5210,6 +5258,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "少 → 多"
+          }
+        }
+      }
+    },
+    "尚无 Codex 账号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Codex accounts yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚无 Codex 账号"
           }
         }
       }
@@ -7888,6 +7953,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法保存 Antigravity 账号信息。请检查文件访问权限后重试。"
+          }
+        }
+      }
+    },
+    "无法将本地授权文件移至废纸篓：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to move the local auth file to Trash: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将本地授权文件移至废纸篓：%@"
           }
         }
       }
@@ -10603,6 +10684,22 @@
         }
       }
     },
+    "确认删除账号？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Account?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认删除账号？"
+          }
+        }
+      }
+    },
     "移至废纸篓并删除": {
       "localizations": {
         "en": {
@@ -12768,23 +12865,6 @@
         }
       }
     },
-    "尚无 Codex 账号": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Codex accounts yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚无 Codex 账号"
-          }
-        }
-      }
-    },
     "这里填写的是真实 API Key。OpenPulse 会自动生成环境变量 `%@`，并在保存时写入 Keychain 和 `launchctl`。清空后保存会删除该变量。": {
       "localizations": {
         "en": {
@@ -13016,6 +13096,22 @@
         }
       }
     },
+    "通过 Google OAuth 重新登录此账号": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in again to this account via Google OAuth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 Google OAuth 重新登录此账号"
+          }
+        }
+      }
+    },
     "配置": {
       "extractionState": "stale",
       "localizations": {
@@ -13194,6 +13290,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新发现"
+          }
+        }
+      }
+    },
+    "重新登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Again"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新登录"
           }
         }
       }

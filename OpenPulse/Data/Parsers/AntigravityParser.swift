@@ -45,6 +45,7 @@ actor AntigravityParser {
         geminiDir: URL? = nil,
         t3ProvidersDir: URL? = nil,
         piSessionRoots: [URL]? = nil,
+        proxyDir: URL = URL.homeDirectory.appending(path: ".cli-proxy-api"),
         session: URLSession = .shared,
         accountService: AntigravityAccountService? = AntigravityAccountService()
     ) {
@@ -54,7 +55,7 @@ actor AntigravityParser {
         self.geminiDir = geminiDir ?? (isDefaultBrain ? Self.defaultGeminiDir : nil)
         self.t3ProvidersDir = t3ProvidersDir ?? (isDefaultBrain ? Self.defaultT3ProvidersDir : nil)
         self.piSessionRoots = piSessionRoots ?? (isDefaultBrain ? PiAgentSessionScanner.defaultSessionRoots : [])
-        proxyDir = URL.homeDirectory.appending(path: ".cli-proxy-api")
+        self.proxyDir = proxyDir
         self.session = session
         self.accountService = accountService
     }
@@ -138,9 +139,9 @@ actor AntigravityParser {
 
     static func mergeCredentials(cliProxy: [AGCredential], openPulse: [AGCredential]) -> [AGCredential] {
         var byEmail: [String: AGCredential] = [:]
-        for c in cliProxy { byEmail[c.email] = c }
-        for c in openPulse { byEmail[c.email] = c }   // openPulse overwrites
-        return Array(byEmail.values).sorted { $0.email < $1.email }
+        for c in cliProxy { byEmail[c.email.lowercased()] = c }
+        for c in openPulse { byEmail[c.email.lowercased()] = c }   // openPulse overwrites
+        return Array(byEmail.values).sorted { $0.email.localizedCaseInsensitiveCompare($1.email) == .orderedAscending }
     }
 
     // MARK: - Public API
@@ -1043,7 +1044,6 @@ actor AntigravityParser {
 
         var accounts: [AGAccountQuota] = []
         var accountErrors: [String: String] = [:]
-        var lastError: Error?
 
         for (index, result) in indexedResults {
             switch result {
@@ -1054,11 +1054,9 @@ actor AntigravityParser {
                 accountErrors[creds[index].email] = message
                 await AppLogger.shared.warning("[antigravity] account quota failed: \(message)")
                 await AppLogger.shared.recordDiagnostic(level: .warning, scope: "antigravity.quota", message: message)
-                lastError = error
             }
         }
 
-        if accounts.isEmpty, let err = lastError { throw err }
         return AGQuotaFetchResult(
             accounts: accounts,
             orderedEmails: creds.map(\.email),
@@ -1071,11 +1069,15 @@ actor AntigravityParser {
     /// The summary `remaining` is the minimum remaining fraction across all accounts/models.
     func fetchQuota() async throws -> ToolQuota {
         let result = try await fetchAllAccountQuotas()
+        if result.accounts.isEmpty,
+           let firstError = result.orderedEmails.compactMap({ result.accountErrors[$0] }).first {
+            throw AntigravityError.apiFailed(firstError)
+        }
         return toolQuota(from: result.accounts)
     }
 
     func fetchQuota(forAccountEmail email: String) async throws -> AGAccountQuota {
-        guard let cred = try await credentials().first(where: { $0.email == email }) else {
+        guard let cred = try await credentials().first(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) else {
             throw AntigravityError.noAuthFile
         }
         return try await fetchAccountQuota(for: cred)
@@ -1099,7 +1101,7 @@ actor AntigravityParser {
             }
 
             token = auth.accessToken
-            email = auth.email ?? emailFromFilename(file.deletingPathExtension().lastPathComponent)
+            email = auth.email ?? Self.emailFromFilename(file.deletingPathExtension().lastPathComponent)
 
         case .openPulse:
             guard let rt = await accountService?.refreshToken(for: cred.email), !rt.isEmpty else {
@@ -1246,7 +1248,7 @@ actor AntigravityParser {
     // MARK: - Helpers
 
     /// Converts a filename stem like "antigravity-user_gmail_com" to "user@gmail.com"
-    private func emailFromFilename(_ stem: String) -> String {
+    static func emailFromFilename(_ stem: String) -> String {
         // Strip the "antigravity-" prefix
         let stripped = stem.hasPrefix("antigravity-") ? String(stem.dropFirst("antigravity-".count)) : stem
         // The format is "user_domain_tld" where the last two "_" become "." and the preceding one becomes "@"
@@ -1263,6 +1265,21 @@ actor AntigravityParser {
         return "\(local)@\(domain)"
     }
 
+    /// Discovers cli-proxy Antigravity auth files in `proxyDir` along with each file's resolved email.
+    static func localProxyAuthFiles(in proxyDir: URL) -> [(email: String, url: URL)] {
+        ((try? FileManager.default.contentsOfDirectory(at: proxyDir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("antigravity-") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { file in
+                // Match fetchAccountQuota's .cliProxy branch: prefer the auth file's JSON `email`,
+                // falling back to the filename, so credential identity matches the fetched quota's email.
+                let email = (try? Data(contentsOf: file))
+                    .flatMap { try? JSONDecoder().decode(AntigravityAuthFile.self, from: $0).email }
+                    ?? emailFromFilename(file.deletingPathExtension().lastPathComponent)
+                return (email: email, url: file)
+            }
+    }
+
     private func parseISO8601(_ string: String) -> Date? {
         parseISO8601Flexible(string)
     }
@@ -1277,16 +1294,9 @@ actor AntigravityParser {
         } else {
             ownedAccounts = []
         }
-        let cli = ((try? FileManager.default.contentsOfDirectory(at: proxyDir, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix("antigravity-") && $0.pathExtension == "json" }
-            .map { file -> AGCredential in
-                // Match fetchAccountQuota's .cliProxy branch: prefer the auth file's JSON `email`,
-                // falling back to the filename, so credential identity matches the fetched quota's email.
-                let email = (try? Data(contentsOf: file))
-                    .flatMap { try? JSONDecoder().decode(AntigravityAuthFile.self, from: $0).email }
-                    ?? emailFromFilename(file.deletingPathExtension().lastPathComponent)
-                return AGCredential(email: email, source: .cliProxy(file))
-            }
+        let cli = Self.localProxyAuthFiles(in: proxyDir).map {
+            AGCredential(email: $0.email, source: .cliProxy($0.url))
+        }
         let op = ownedAccounts.map { AGCredential(email: $0.email, source: .openPulse) }
         return Self.mergeCredentials(cliProxy: cli, openPulse: op)
     }

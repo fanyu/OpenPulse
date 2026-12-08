@@ -875,14 +875,17 @@ private struct UnifiedAntigravityAccount: Identifiable {
     let quota: AGAccountQuota?
     let quotaError: String?
     let isOpenPulseOwned: Bool
+    let hasLocalAuthFile: Bool
 
-    var id: String { email }
+    var id: String { email.lowercased() }
 }
 
 struct AntigravityProviderContent: View {
     let appStore: AppStore
     @AppStorage("ag.hiddenAccountEmails") private var hiddenAccountEmailsRaw = ""
     @State private var ownedAccounts: [AGStoredAccount] = []
+    @State private var localAuthEmails: Set<String> = []
+    @State private var pendingDeletionAccount: UnifiedAntigravityAccount?
     @State private var isWorking = false
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -892,29 +895,61 @@ struct AntigravityProviderContent: View {
     }
 
     private var unifiedAccounts: [UnifiedAntigravityAccount] {
-        let ownedSet = Set(ownedAccounts.map(\.email))
+        let ownedSet = Set(ownedAccounts.map { $0.email.lowercased() })
+        let localSet = Set(localAuthEmails.map { $0.lowercased() })
         let synced = appStore.syncService?.latestAntigravityAccounts ?? []
         let errors = appStore.syncService?.latestAntigravityAccountErrors ?? [:]
+        let errorsByLower = Dictionary(errors.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         var merged: [UnifiedAntigravityAccount] = []
 
         for account in synced {
-            if seen.insert(account.email).inserted {
+            let key = account.email.lowercased()
+            if seen.insert(key).inserted {
                 merged.append(UnifiedAntigravityAccount(
                     email: account.email,
                     quota: account,
-                    quotaError: errors[account.email],
-                    isOpenPulseOwned: ownedSet.contains(account.email)
+                    quotaError: errorsByLower[key],
+                    isOpenPulseOwned: ownedSet.contains(key),
+                    hasLocalAuthFile: localSet.contains(key)
                 ))
             }
         }
-        for stored in ownedAccounts where seen.insert(stored.email).inserted {
-            merged.append(UnifiedAntigravityAccount(
-                email: stored.email,
-                quota: nil,
-                quotaError: errors[stored.email],
-                isOpenPulseOwned: true
-            ))
+        for stored in ownedAccounts {
+            let key = stored.email.lowercased()
+            if seen.insert(key).inserted {
+                merged.append(UnifiedAntigravityAccount(
+                    email: stored.email,
+                    quota: nil,
+                    quotaError: errorsByLower[key],
+                    isOpenPulseOwned: true,
+                    hasLocalAuthFile: localSet.contains(key)
+                ))
+            }
+        }
+        for localEmail in localAuthEmails.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            let key = localEmail.lowercased()
+            if seen.insert(key).inserted {
+                merged.append(UnifiedAntigravityAccount(
+                    email: localEmail,
+                    quota: nil,
+                    quotaError: errorsByLower[key],
+                    isOpenPulseOwned: false,
+                    hasLocalAuthFile: true
+                ))
+            }
+        }
+        for errorEmail in errors.keys.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            let key = errorEmail.lowercased()
+            if seen.insert(key).inserted {
+                merged.append(UnifiedAntigravityAccount(
+                    email: errorEmail,
+                    quota: nil,
+                    quotaError: errorsByLower[key],
+                    isOpenPulseOwned: ownedSet.contains(key),
+                    hasLocalAuthFile: localSet.contains(key)
+                ))
+            }
         }
         return merged
     }
@@ -928,15 +963,7 @@ struct AntigravityProviderContent: View {
                 AntigravityAccountActions(
                     isWorking: isWorking || isLoading,
                     onLogin: {
-                        runAsyncAction {
-                            let added = try await appStore.antigravityAccountService.addAccountViaOAuth()
-                            try await reload()
-                            await appStore.syncService?.refreshAntigravityAccount(email: added.email)
-                            if appStore.syncService?.latestAntigravityAccounts?.contains(where: { $0.email == added.email }) != true,
-                               appStore.syncService?.latestAntigravityAccountErrors[added.email] == nil {
-                                await appStore.syncService?.refreshTool(.antigravity)
-                            }
-                        }
+                        loginAccount()
                     },
                     onRefresh: {
                         runAsyncAction {
@@ -975,17 +1002,42 @@ struct AntigravityProviderContent: View {
                                 onToggleMenuBar: { isVisible in
                                     setHiddenAccount(entry.email, isVisible)
                                 },
-                                onDelete: entry.isOpenPulseOwned ? {
-                                    runAsyncAction {
-                                        try await appStore.antigravityAccountService.deleteAccount(email: entry.email)
-                                        try await reload()
-                                        await appStore.syncService?.refreshTool(.antigravity)
+                                onReauthenticate: {
+                                    loginAccount(loginHint: entry.email)
+                                },
+                                onDelete: {
+                                    if entry.hasLocalAuthFile {
+                                        pendingDeletionAccount = entry
+                                    } else {
+                                        performDelete(entry)
                                     }
-                                } : nil
+                                }
                             )
                         }
                     }
                 }
+            }
+        }
+        .alert(
+            "确认删除账号？",
+            isPresented: Binding(
+                get: { pendingDeletionAccount != nil },
+                set: { if !$0 { pendingDeletionAccount = nil } }
+            ),
+            presenting: pendingDeletionAccount
+        ) { account in
+            Button("取消", role: .cancel) {
+                pendingDeletionAccount = nil
+            }
+            Button("删除", role: .destructive) {
+                pendingDeletionAccount = nil
+                performDelete(account)
+            }
+        } message: { account in
+            if account.isOpenPulseOwned {
+                Text("将删除 \(account.email) 已保存的 OAuth 授权，并将对应的本地授权文件移至系统废纸篓。可在系统废纸篓找回。")
+            } else {
+                Text("将把 \(account.email) 对应的本地授权文件移至系统废纸篓，并从 OpenPulse 中移除该账号。可在系统废纸篓找回。")
             }
         }
         .task {
@@ -997,7 +1049,53 @@ struct AntigravityProviderContent: View {
 
     private func reload() async throws {
         let accounts = try await appStore.antigravityAccountService.listAccounts()
+        let localEmails = await appStore.antigravityAccountService.listLocalAuthEmails()
         ownedAccounts = accounts
+        localAuthEmails = localEmails
+    }
+
+    private func loginAccount(loginHint: String? = nil) {
+        runAsyncAction {
+            let added = try await appStore.antigravityAccountService.addAccountViaOAuth(loginHint: loginHint)
+            try await reload()
+            await appStore.syncService?.refreshAntigravityAccount(email: added.email)
+            if appStore.syncService?.latestAntigravityAccounts?.contains(where: {
+                $0.email.caseInsensitiveCompare(added.email) == .orderedSame
+            }) != true,
+               appStore.syncService?.latestAntigravityAccountErrors.keys.contains(where: {
+                   $0.caseInsensitiveCompare(added.email) == .orderedSame
+               }) != true {
+                await appStore.syncService?.refreshTool(.antigravity)
+            }
+        }
+    }
+
+    private func performDelete(_ entry: UnifiedAntigravityAccount) {
+        runAsyncAction {
+            var deletionError: Error?
+            if entry.isOpenPulseOwned {
+                do {
+                    try await appStore.antigravityAccountService.deleteAccount(email: entry.email)
+                } catch {
+                    deletionError = error
+                }
+            }
+            if deletionError == nil, entry.hasLocalAuthFile {
+                do {
+                    _ = try await appStore.antigravityAccountService.trashLocalAuthFiles(email: entry.email)
+                } catch {
+                    deletionError = error
+                }
+            }
+            if deletionError == nil {
+                setHiddenAccount(entry.email, true)
+                await appStore.syncService?.removeAntigravityAccount(email: entry.email)
+            }
+            try await reload()
+            if let deletionError {
+                throw deletionError
+            }
+        }
     }
 
     private func runAsyncAction(_ action: @escaping @MainActor () async throws -> Void) {
@@ -1061,67 +1159,20 @@ private struct AGUnifiedAccountPlate: View {
     let isVisibleInMenuBar: Bool
     let isWorking: Bool
     let onToggleMenuBar: (Bool) -> Void
-    let onDelete: (() -> Void)?
+    let onReauthenticate: () -> Void
+    let onDelete: () -> Void
 
     var body: some View {
-        let brand = Tool.antigravity.brandAccentColor(for: colorScheme)
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(brand.opacity(colorScheme == .dark ? 0.18 : 0.11))
-                        .frame(width: 28, height: 28)
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(brand)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    identity
+                    Spacer(minLength: 12)
+                    actions
                 }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 7) {
-                        Text(entry.email)
-                            .font(.system(size: 13, weight: .semibold))
-                            .textSelection(.enabled)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let quota = entry.quota {
-                            AGTierBadge(account: quota)
-                        }
-                        Text(entry.isOpenPulseOwned ? String(localized: "OAuth 登录") : String(localized: "本地授权"))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05), in: Capsule())
-                    }
-                }
-
-                Spacer(minLength: 12)
-
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Text("菜单栏")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                        Toggle("在菜单栏显示此账号", isOn: Binding(
-                            get: { isVisibleInMenuBar },
-                            set: onToggleMenuBar
-                        ))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                    }
-
-                    if let onDelete {
-                        Button(role: .destructive, action: onDelete) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 12))
-                                .frame(width: 26, height: 26)
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(isWorking)
-                        .help("删除已保存的 Google 账号")
-                        .accessibilityLabel("删除")
-                    }
+                VStack(alignment: .leading, spacing: 10) {
+                    identity
+                    actions
                 }
             }
 
@@ -1156,6 +1207,82 @@ private struct AGUnifiedAccountPlate: View {
                 .strokeBorder(Color.primary.opacity(0.065), lineWidth: 0.75)
         }
         .opacity(isVisibleInMenuBar ? 1 : 0.68)
+    }
+
+    private var identity: some View {
+        let brand = Tool.antigravity.brandAccentColor(for: colorScheme)
+        return HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(brand.opacity(colorScheme == .dark ? 0.18 : 0.11))
+                    .frame(width: 28, height: 28)
+                Image(systemName: "person.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(brand)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 7) {
+                    Text(entry.email)
+                        .font(.system(size: 13, weight: .semibold))
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let quota = entry.quota {
+                        AGTierBadge(account: quota)
+                    }
+                    Text(entry.isOpenPulseOwned ? String(localized: "OAuth 登录") : String(localized: "本地授权"))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05), in: Capsule())
+                }
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Text("菜单栏")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Toggle("在菜单栏显示此账号", isOn: Binding(
+                    get: { isVisibleInMenuBar },
+                    set: onToggleMenuBar
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+            }
+
+            if entry.quotaError != nil {
+                Button("重新登录", action: onReauthenticate)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isWorking)
+                    .help("通过 Google OAuth 重新登录此账号")
+            } else {
+                Button("重新登录", action: onReauthenticate)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isWorking)
+                    .help("通过 Google OAuth 重新登录此账号")
+            }
+
+            Button(role: .destructive, action: onDelete) {
+                Image(systemName: "trash")
+                    .font(.system(size: 12))
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.borderless)
+            .disabled(isWorking)
+            .help(entry.hasLocalAuthFile
+                ? String(localized: "删除账号并将本地授权文件移至废纸篓")
+                : String(localized: "删除已保存的 Google 账号"))
+            .accessibilityLabel("删除")
+        }
     }
 }
 
