@@ -107,8 +107,8 @@ targets:
         CFBundleName: OpenPulse
         CFBundleDisplayName: OpenPulse
         CFBundleIdentifier: com.fanyu.openpulse
-        CFBundleVersion: "37"
-        CFBundleShortVersionString: "3.1.1"
+        CFBundleVersion: "38"
+        CFBundleShortVersionString: "3.1.2"
         LSUIElement: true
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
