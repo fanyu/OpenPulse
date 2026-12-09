@@ -32,6 +32,8 @@ final class DataSyncService {
     /// Latest Antigravity account quota list.
     private(set) var latestAntigravityAccounts: [AGAccountQuota]?
     private(set) var latestAntigravityAccountErrors: [String: String] = [:]
+    private(set) var latestAntigravityQuotaObservedAt: Date?
+    private(set) var antigravityQuotaSourceMode: AntigravityQuotaSourceMode
     private(set) var refreshingAntigravityAccountEmails: Set<String> = []
 
     /// Latest Copilot quota snapshots keyed by quota_id.
@@ -70,22 +72,35 @@ final class DataSyncService {
         latestCodexAccounts = accounts
     }
 
+    func setAntigravityQuotaSourceMode(_ mode: AntigravityQuotaSourceMode) async {
+        antigravityQuotaSourceMode = mode
+        cacheDefaults.set(mode.rawValue, forKey: AntigravityQuotaSourceMode.storageKey)
+        await refreshTool(.antigravity)
+    }
+
     func refreshAntigravityAccount(email: String) async {
         guard !refreshingAntigravityAccountEmails.contains(email) else { return }
         await performQuotaOnlyRefresh(for: .antigravity, refreshKind: .full) {
             self.refreshingAntigravityAccountEmails.insert(email)
             defer { self.refreshingAntigravityAccountEmails.remove(email) }
             do {
-                let account = try await antigravityParser.fetchQuota(forAccountEmail: email)
+                let account = try await antigravityParser.fetchQuota(
+                    forAccountEmail: email,
+                    mode: antigravityQuotaSourceMode
+                )
                 let merged = mergeAntigravityAccounts(
                     current: latestAntigravityAccounts ?? [],
                     refreshed: [account],
                     orderedEmails: antigravityOrderedEmails(current: latestAntigravityAccounts ?? [], refreshed: [account])
                 )
+                let observedAt = account.isFromT3Cache
+                    ? (merged.compactMap(\.checkedAt).max() ?? Date())
+                    : Date()
                 let context = makeWriteContext()
-                upsertQuota(antigravityAggregateQuota(from: merged), context: context)
+                upsertQuota(antigravityAggregateQuota(from: merged, observedAt: observedAt), context: context)
                 try saveUsageContext(context)
                 latestAntigravityAccounts = merged
+                latestAntigravityQuotaObservedAt = observedAt
                 for key in latestAntigravityAccountErrors.keys where key.caseInsensitiveCompare(email) == .orderedSame {
                     latestAntigravityAccountErrors.removeValue(forKey: key)
                 }
@@ -117,6 +132,7 @@ final class DataSyncService {
         let desc = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == toolRaw && $0.accountKey == nil })
         if remaining.isEmpty {
             latestAntigravityAccounts = nil
+            latestAntigravityQuotaObservedAt = nil
             cacheDefaults.removeObject(forKey: "cached.antigravityAccountsData")
             if let existing = try? context.fetch(desc) {
                 for record in existing {
@@ -129,6 +145,7 @@ final class DataSyncService {
             latestAntigravityAccounts = remaining
             Self.persistAntigravityAccountsCache(remaining, defaults: cacheDefaults)
             let observedAt = (try? context.fetch(desc).first?.updatedAt) ?? Date()
+            latestAntigravityQuotaObservedAt = observedAt
             upsertQuota(antigravityAggregateQuota(from: remaining, observedAt: observedAt), context: context)
             if latestAntigravityAccountErrors.isEmpty {
                 states[.antigravity].clearError()
@@ -293,8 +310,18 @@ final class DataSyncService {
     private static let claudeBridgeRoot: String = ClaudeCodeBridgeInstaller.cacheURL
         .deletingLastPathComponent().path
     private static let claudeBridgeCachePath: String = ClaudeCodeBridgeInstaller.cacheURL.path
+    private static let t3CachesRoot: String = AntigravityParser.defaultT3CachesDir.path
+    private static let t3SettingsRoot: String = AntigravityParser.defaultT3SettingsURL.deletingLastPathComponent().path
+    private static let t3SettingsPath: String = AntigravityParser.defaultT3SettingsURL.path
     private static let claudeDesktopRoot: String = .homeDirectory + "/Library/Application Support/Claude"
     private static let claudeDesktopBuddyTokensPath: String = claudeDesktopRoot + "/buddy-tokens.json"
+
+    private static func isT3AntigravityCachePath(_ path: String) -> Bool {
+        if path == t3SettingsPath { return true }
+        guard path.hasPrefix(t3CachesRoot + "/") else { return false }
+        let fileName = (path as NSString).lastPathComponent
+        return fileName.hasPrefix("antigravity") && fileName.hasSuffix(".json")
+    }
 
     // MARK: - Private state
 
@@ -328,6 +355,7 @@ final class DataSyncService {
     private var pendingLocalRefreshTools: Set<Tool> = []
     private var pendingBridgeQuotaRefresh = false
     private var pendingCodexLocalQuotaRefresh = false
+    private var pendingT3AntigravityQuotaRefresh = false
     private var lastLocalRefreshAt: [Tool: Date] = [:]
     @ObservationIgnored private var localCatchUpTasks: [Tool: Task<Void, Never>] = [:]
     @ObservationIgnored private var localWorkGeneration: UInt64 = 0
@@ -381,7 +409,10 @@ final class DataSyncService {
         self.cacheDefaults = cacheDefaults
         self.postRefreshOverride = postRefresh
         self.antigravityQuotaFetchOverride = antigravityQuotaFetch
-        self.latestAntigravityAccounts = restoreCachedSnapshots ? Self.restoredAntigravityAccountsCache(defaults: cacheDefaults) : nil
+        self.antigravityQuotaSourceMode = AntigravityQuotaSourceMode.current(defaults: cacheDefaults)
+        let restoredAGAccounts = restoreCachedSnapshots ? Self.restoredAntigravityAccountsCache(defaults: cacheDefaults) : nil
+        self.latestAntigravityAccounts = restoredAGAccounts
+        self.latestAntigravityQuotaObservedAt = restoredAGAccounts?.compactMap(\.checkedAt).max()
         self.latestClaudeUsage = restoreCachedSnapshots ? Self.restoredClaudeUsageCache(defaults: cacheDefaults) : nil
         self.latestClaudeQuotaObservedAt = restoreCachedSnapshots ? cacheDefaults.object(forKey: "cached.claudeQuotaObservedAt") as? Date : nil
         let ctx = ModelContext(modelContainer)
@@ -684,6 +715,7 @@ final class DataSyncService {
         latestClaudeAccountInfo = nil
         latestAntigravityAccounts = nil
         latestAntigravityAccountErrors = [:]
+        latestAntigravityQuotaObservedAt = nil
         latestCopilotSnapshots = nil
         latestCopilotResetAt = nil
         latestCopilotPlan = nil
@@ -932,13 +964,13 @@ final class DataSyncService {
             lastParsedAt[.antigravity] = Date()
         }
 
-        // 2. Quota API
+        // 2. Quota (T3 Code local cache or Google Cloud Code Assist API)
         do {
             let result: AGQuotaFetchResult
             if let antigravityQuotaFetchOverride {
                 result = try await antigravityQuotaFetchOverride()
             } else {
-                result = try await antigravityParser.fetchAllAccountQuotas()
+                result = try await antigravityParser.fetchAllAccountQuotas(mode: antigravityQuotaSourceMode)
             }
             try Task.checkCancellation()
             let refreshedEmails = Set(result.accounts.map(\.email))
@@ -958,7 +990,7 @@ final class DataSyncService {
                 // aggregate a new observation time until every credentialed account succeeds.
                 let observedAt: Date
                 if failedEmails.isEmpty {
-                    observedAt = Date()
+                    observedAt = result.observedAt ?? Date()
                 } else {
                     let toolRaw = Tool.antigravity.rawValue
                     var previous = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == toolRaw && $0.accountKey == nil })
@@ -968,6 +1000,7 @@ final class DataSyncService {
                 upsertQuota(antigravityAggregateQuota(from: mergedAccounts, observedAt: observedAt), context: context)
                 try saveUsageContext(context)
                 latestAntigravityAccounts = mergedAccounts
+                latestAntigravityQuotaObservedAt = observedAt
                 Self.persistAntigravityAccountsCache(mergedAccounts, defaults: cacheDefaults)
             }
             latestAntigravityAccountErrors = nextErrors
@@ -1041,6 +1074,7 @@ final class DataSyncService {
 
         let affectedTools = toolsAffectedByPaths(paths)
         let bridgeTriggered = paths.contains(Self.claudeBridgeCachePath)
+        let t3AntigravityCacheTriggered = paths.contains(where: { Self.isT3AntigravityCachePath($0) })
 
         if sessionScanningActive {
             // If an Antigravity file changed outside currently registered roots (e.g. a newly created
@@ -1070,6 +1104,10 @@ final class DataSyncService {
 
         if bridgeTriggered {
             await refreshClaudeQuotaFromBridge()
+        }
+
+        if t3AntigravityCacheTriggered {
+            await refreshAntigravityQuotaFromT3Cache()
         }
 
         // Quick FSEvents-driven Codex quota update (local rate-limit JSONL only)
@@ -1164,6 +1202,49 @@ final class DataSyncService {
         }
     }
 
+    /// Re-read T3 Code's local Antigravity quota caches without issuing Google API requests.
+    func refreshAntigravityQuotaFromT3Cache() async {
+        guard antigravityQuotaSourceMode != .apiOnly else { return }
+        await performQuotaOnlyRefresh(
+            for: .antigravity,
+            refreshKind: .local,
+            onBusy: { self.pendingT3AntigravityQuotaRefresh = true }
+        ) {
+            if let result = await antigravityParser.readT3CacheQuotaResult(),
+               !result.accounts.isEmpty {
+                let observedAt = result.observedAt ?? Date()
+                let context = makeWriteContext()
+                upsertQuota(antigravityAggregateQuota(from: result.accounts, observedAt: observedAt), context: context)
+                try saveUsageContext(context)
+                latestAntigravityAccounts = result.accounts
+                latestAntigravityAccountErrors = [:]
+                latestAntigravityQuotaObservedAt = observedAt
+                Self.persistAntigravityAccountsCache(result.accounts, defaults: cacheDefaults)
+                AppLogger.shared.recordDiagnostic(
+                    scope: "antigravity.t3Cache",
+                    message: "updated \(result.accounts.count) accounts from ~/.t3/caches"
+                )
+                return true
+            }
+            // All T3 accounts were removed/disabled while showing T3 cache: clear stale cache entries.
+            if latestAntigravityAccounts?.allSatisfy(\.isFromT3Cache) == true {
+                let context = makeWriteContext()
+                let toolRaw = Tool.antigravity.rawValue
+                let desc = FetchDescriptor<QuotaRecord>(predicate: #Predicate { $0.toolRaw == toolRaw && $0.accountKey == nil })
+                if let existing = try? context.fetch(desc) {
+                    for record in existing { context.delete(record) }
+                }
+                try? saveUsageContext(context)
+                latestAntigravityAccounts = nil
+                latestAntigravityAccountErrors = [:]
+                latestAntigravityQuotaObservedAt = nil
+                cacheDefaults.removeObject(forKey: "cached.antigravityAccountsData")
+                return true
+            }
+            return false
+        }
+    }
+
     private func endRefreshAndScheduleLocalCatchUp(for tool: Tool) {
         states[tool].endRefresh()
         scheduleLocalCatchUp(for: tool)
@@ -1173,6 +1254,7 @@ final class DataSyncService {
         pendingLocalRefreshTools.contains(tool)
             || (tool == .claudeCode && pendingBridgeQuotaRefresh)
             || (tool == .codex && pendingCodexLocalQuotaRefresh)
+            || (tool == .antigravity && pendingT3AntigravityQuotaRefresh)
     }
 
     private func scheduleLocalCatchUp(for tool: Tool) {
@@ -1185,11 +1267,14 @@ final class DataSyncService {
                 let parseLocalFiles = self.pendingLocalRefreshTools.remove(tool) != nil
                 let readBridge = tool == .claudeCode && self.pendingBridgeQuotaRefresh
                 let readCodexQuota = tool == .codex && self.pendingCodexLocalQuotaRefresh
+                let readT3AGCache = tool == .antigravity && self.pendingT3AntigravityQuotaRefresh
                 if readBridge { self.pendingBridgeQuotaRefresh = false }
                 if readCodexQuota { self.pendingCodexLocalQuotaRefresh = false }
+                if readT3AGCache { self.pendingT3AntigravityQuotaRefresh = false }
                 if parseLocalFiles { await self.refreshLocalFiles(for: tool) }
                 if readBridge { await self.refreshClaudeQuotaFromBridge() }
                 if readCodexQuota { await self.refreshCodexLocalQuotaFromFile() }
+                if readT3AGCache { await self.refreshAntigravityQuotaFromT3Cache() }
             }
             guard self.localWorkGeneration == generation else { return }
             self.localCatchUpTasks[tool] = nil
@@ -1205,6 +1290,7 @@ final class DataSyncService {
         pendingLocalRefreshTools.removeAll()
         pendingBridgeQuotaRefresh = false
         pendingCodexLocalQuotaRefresh = false
+        pendingT3AntigravityQuotaRefresh = false
     }
 
     /// Await the already scheduled, bounded local work without starting a poll.
@@ -1608,6 +1694,8 @@ final class DataSyncService {
             }
         }
         addIfExists(Self.claudeBridgeRoot)
+        addIfExists(Self.t3CachesRoot)
+        addIfExists(Self.t3SettingsRoot)
         guard !watchPaths.isEmpty else { return }
 
         AppLogger.shared.info("[fs] watching (\(sessionScanningActive ? "full" : "quota-only")): \(watchPaths)")
@@ -1627,6 +1715,16 @@ final class DataSyncService {
             // Bridge dir: only the specific status cache file matters
             if path.hasPrefix(Self.claudeBridgeRoot) {
                 return path == Self.claudeBridgeCachePath
+            }
+            if path.hasPrefix(Self.t3CachesRoot) {
+                return Self.isT3AntigravityCachePath(path)
+            }
+            if path == Self.t3SettingsPath {
+                return true
+            }
+            if path.hasPrefix(Self.t3SettingsRoot + "/")
+                && !Self.antigravityFilteredRoots.contains(where: { path.hasPrefix($0) }) {
+                return false
             }
             if path.hasPrefix(Self.claudeDesktopRoot) {
                 return path == Self.claudeDesktopRoot

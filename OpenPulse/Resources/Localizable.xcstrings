@@ -1012,6 +1012,22 @@
         }
       }
     },
+    "Antigravity 账号与额度来源": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity Accounts & Quota Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 账号与额度来源"
+          }
+        }
+      }
+    },
     "App 内登录的账号": {},
     "Auto push quota": {
       "localizations": {
@@ -1500,6 +1516,22 @@
         }
       }
     },
+    "OAuth API": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth API"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth API"
+          }
+        }
+      }
+    },
     "OAuth 登录": {
       "localizations": {
         "en": {
@@ -1980,6 +2012,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "Statusline Bridge"
+          }
+        }
+      }
+    },
+    "T3 Code 尚未获取该账号的额度访问权限，请在 T3 Code 中完成额度授权。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 Code does not have quota access for this account yet. Grant quota access in T3 Code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 Code 尚未获取该账号的额度访问权限，请在 T3 Code 中完成额度授权。"
+          }
+        }
+      }
+    },
+    "T3 Code 本地缓存已超过 15 分钟未更新（上次同步：%@）。打开 T3 Code 后会自动实时更新。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 Code's local cache hasn't been updated in over 15 minutes (last synced: %@). Launch T3 Code to resume live updates."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 Code 本地缓存已超过 15 分钟未更新（上次同步：%@）。打开 T3 Code 后会自动实时更新。"
+          }
+        }
+      }
+    },
+    "T3 缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 Cache"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 缓存"
           }
         }
       }
@@ -2532,6 +2612,22 @@
         }
       }
     },
+    "仅使用 OpenPulse OAuth 登录与本地代理授权，通过 Google API 刷新额度。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only use OpenPulse OAuth accounts and local proxy credentials via the Google API."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅使用 OpenPulse OAuth 登录与本地代理授权，通过 Google API 刷新额度。"
+          }
+        }
+      }
+    },
     "仅手动": {
       "localizations": {
         "en": {
@@ -2593,6 +2689,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅查看“%@”"
+          }
+        }
+      }
+    },
+    "仅读取 ~/.t3/caches/antigravity*.json 本地实时缓存，不向 Google 发起网络请求。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only read live local caches at ~/.t3/caches/antigravity*.json without making network requests to Google."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅读取 ~/.t3/caches/antigravity*.json 本地实时缓存，不向 Google 发起网络请求。"
           }
         }
       }
@@ -2887,6 +2999,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务记录"
+          }
+        }
+      }
+    },
+    "优先零开销读取 ~/.t3/caches/antigravity*.json；缓存过期或不存在时回退到 Google OAuth API。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prefer zero-request local caches at ~/.t3/caches/antigravity*.json, falling back to Google OAuth API when stale or unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "优先零开销读取 ~/.t3/caches/antigravity*.json；缓存过期或不存在时回退到 Google OAuth API。"
           }
         }
       }
@@ -3963,6 +4091,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "刷新状态"
+          }
+        }
+      }
+    },
+    "刷新缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Cache"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新缓存"
           }
         }
       }
@@ -7659,6 +7803,22 @@
         }
       }
     },
+    "支持零开销读取 T3 Code 本地缓存或通过 Google OAuth 刷新额度，可按账号控制是否在菜单栏中显示。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read T3 Code's local quota cache with zero network requests or refresh via Google OAuth, and control menu bar visibility per account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持零开销读取 T3 Code 本地缓存或通过 Google OAuth 刷新额度，可按账号控制是否在菜单栏中显示。"
+          }
+        }
+      }
+    },
     "放弃修改": {
       "extractionState": "manual",
       "localizations": {
@@ -8852,6 +9012,22 @@
         }
       }
     },
+    "未在 ~/.t3/caches 中找到有效的 T3 Code Antigravity 额度缓存。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No valid T3 Code Antigravity quota cache found in ~/.t3/caches."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在 ~/.t3/caches 中找到有效的 T3 Code Antigravity 额度缓存。"
+          }
+        }
+      }
+    },
     "未在所选目录中识别到受支持的 Claude / Codex / Antigravity / Pi 会话格式。": {
       "localizations": {
         "en": {
@@ -8978,6 +9154,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "未找到对应会话源文件，已为你打开项目目录。"
+          }
+        }
+      }
+    },
+    "未检测到 T3 Code 额度缓存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No T3 Code Quota Cache Found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未检测到 T3 Code 额度缓存"
           }
         }
       }
@@ -10436,6 +10628,22 @@
         }
       }
     },
+    "点按「添加 Google 账号」完成授权，或刷新已配置的本地缓存与代理文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click \"Add Google Account\" to sign in, or refresh existing local caches and proxy files."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按「添加 Google 账号」完成授权，或刷新已配置的本地缓存与代理文件。"
+          }
+        }
+      }
+    },
     "点按以录制": {
       "extractionState": "stale",
       "localizations": {
@@ -11667,6 +11875,22 @@
         }
       }
     },
+    "自动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
     "自动发现": {
       "localizations": {
         "en": {
@@ -12159,6 +12383,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请先在 Providers 中开启 Router"
+          }
+        }
+      }
+    },
+    "请先在 T3 Code 中登录 Antigravity 账号并等待其写入 ~/.t3/caches/antigravity*.json，或切换为「自动 / OAuth API」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Antigravity in T3 Code so it writes ~/.t3/caches/antigravity*.json, or switch to Auto or OAuth API."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先在 T3 Code 中登录 Antigravity 账号并等待其写入 ~/.t3/caches/antigravity*.json，或切换为「自动 / OAuth API」。"
           }
         }
       }
@@ -13491,6 +13731,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "预览"
+          }
+        }
+      }
+    },
+    "额度来源": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度来源"
           }
         }
       }

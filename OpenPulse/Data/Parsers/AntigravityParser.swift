@@ -19,10 +19,15 @@ actor AntigravityParser {
     static let defaultBrainDir: URL = .homeDirectory.appending(path: ".gemini/antigravity/brain")
     static let defaultGeminiDir: URL = .homeDirectory.appending(path: ".gemini")
     static let defaultT3ProvidersDir: URL = .homeDirectory.appending(path: ".t3/userdata/providers/antigravity")
+    static let defaultT3CachesDir: URL = .homeDirectory.appending(path: ".t3/caches")
+    static let defaultT3SettingsURL: URL = .homeDirectory.appending(path: ".t3/userdata/settings.json")
+    static let t3CacheFreshnessWindow: TimeInterval = 15 * 60
 
     private let brainDir: URL
     private let geminiDir: URL?
     private let t3ProvidersDir: URL?
+    private let t3CachesDir: URL?
+    private let t3SettingsURL: URL?
     private let piSessionRoots: [URL]
     private let usesRegistry: Bool
     private let proxyDir: URL
@@ -46,6 +51,8 @@ actor AntigravityParser {
         t3ProvidersDir: URL? = nil,
         piSessionRoots: [URL]? = nil,
         proxyDir: URL = URL.homeDirectory.appending(path: ".cli-proxy-api"),
+        t3CachesDir: URL? = nil,
+        t3SettingsURL: URL? = nil,
         session: URLSession = .shared,
         accountService: AntigravityAccountService? = AntigravityAccountService()
     ) {
@@ -54,6 +61,19 @@ actor AntigravityParser {
         self.usesRegistry = isDefaultBrain && geminiDir == nil && t3ProvidersDir == nil && piSessionRoots == nil
         self.geminiDir = geminiDir ?? (isDefaultBrain ? Self.defaultGeminiDir : nil)
         self.t3ProvidersDir = t3ProvidersDir ?? (isDefaultBrain ? Self.defaultT3ProvidersDir : nil)
+        let resolvedT3CachesDir = t3CachesDir ?? (isDefaultBrain ? Self.defaultT3CachesDir : nil)
+        self.t3CachesDir = resolvedT3CachesDir
+        if let t3SettingsURL {
+            self.t3SettingsURL = t3SettingsURL
+        } else if isDefaultBrain && t3CachesDir == nil {
+            self.t3SettingsURL = Self.defaultT3SettingsURL
+        } else if let resolvedT3CachesDir {
+            self.t3SettingsURL = resolvedT3CachesDir
+                .deletingLastPathComponent()
+                .appending(path: "userdata/settings.json")
+        } else {
+            self.t3SettingsURL = nil
+        }
         self.piSessionRoots = piSessionRoots ?? (isDefaultBrain ? PiAgentSessionScanner.defaultSessionRoots : [])
         self.proxyDir = proxyDir
         self.session = session
@@ -1015,9 +1035,70 @@ actor AntigravityParser {
         ))
     }
 
-    // MARK: - Quota via Google Cloud Code Assist API
+    // MARK: - Quota via T3 Code Local Cache & Google Cloud Code Assist API
 
-    func fetchAllAccountQuotas() async throws -> AGQuotaFetchResult {
+    func readT3CacheQuotaResult(now: Date = Date()) -> AGQuotaFetchResult? {
+        guard let t3CachesDir else { return nil }
+        let snapshot = Self.parseT3CacheQuotas(in: t3CachesDir, settingsURL: t3SettingsURL, now: now)
+        guard !snapshot.accounts.isEmpty else { return nil }
+        return AGQuotaFetchResult(
+            accounts: snapshot.accounts,
+            orderedEmails: snapshot.accounts.map(\.email),
+            accountErrors: [:],
+            source: .t3Cache,
+            observedAt: snapshot.latestCheckedAt
+        )
+    }
+
+    func fetchAllAccountQuotas(
+        mode: AntigravityQuotaSourceMode = .auto,
+        now: Date = Date()
+    ) async throws -> AGQuotaFetchResult {
+        if mode != .apiOnly, let t3CachesDir {
+            let t3Snapshot = Self.parseT3CacheQuotas(in: t3CachesDir, settingsURL: t3SettingsURL, now: now)
+            switch mode {
+            case .t3CacheOnly:
+                guard !t3Snapshot.accounts.isEmpty else {
+                    throw AntigravityError.noT3Cache
+                }
+                return AGQuotaFetchResult(
+                    accounts: t3Snapshot.accounts,
+                    orderedEmails: t3Snapshot.accounts.map(\.email),
+                    accountErrors: [:],
+                    source: .t3Cache,
+                    observedAt: t3Snapshot.latestCheckedAt
+                )
+            case .auto:
+                if !t3Snapshot.accounts.isEmpty {
+                    if t3Snapshot.isFresh {
+                        return AGQuotaFetchResult(
+                            accounts: t3Snapshot.accounts,
+                            orderedEmails: t3Snapshot.accounts.map(\.email),
+                            accountErrors: [:],
+                            source: .t3Cache,
+                            observedAt: t3Snapshot.latestCheckedAt
+                        )
+                    }
+                    // Stale T3 cache: fall back to API only if API credentials exist;
+                    // otherwise keep returning the T3 snapshot with its true checkedAt.
+                    let apiCreds = (try? await credentials()) ?? []
+                    if apiCreds.isEmpty {
+                        return AGQuotaFetchResult(
+                            accounts: t3Snapshot.accounts,
+                            orderedEmails: t3Snapshot.accounts.map(\.email),
+                            accountErrors: [:],
+                            source: .t3Cache,
+                            observedAt: t3Snapshot.latestCheckedAt
+                        )
+                    }
+                }
+            case .apiOnly:
+                break
+            }
+        } else if mode == .t3CacheOnly {
+            throw AntigravityError.noT3Cache
+        }
+
         let creds = try await credentials()
         guard !creds.isEmpty else { throw AntigravityError.noAuthFile }
 
@@ -1060,15 +1141,17 @@ actor AntigravityParser {
         return AGQuotaFetchResult(
             accounts: accounts,
             orderedEmails: creds.map(\.email),
-            accountErrors: accountErrors
+            accountErrors: accountErrors,
+            source: .api,
+            observedAt: nil
         )
     }
 
-    /// Fetches quota for ALL Antigravity accounts found in ~/.cli-proxy-api/antigravity-*.json.
+    /// Fetches quota for ALL Antigravity accounts (T3 cache or Google Cloud Code Assist API).
     /// Returns a ToolQuota whose `raw` value is `[AGAccountQuota]` (one per account).
     /// The summary `remaining` is the minimum remaining fraction across all accounts/models.
-    func fetchQuota() async throws -> ToolQuota {
-        let result = try await fetchAllAccountQuotas()
+    func fetchQuota(mode: AntigravityQuotaSourceMode = .auto) async throws -> ToolQuota {
+        let result = try await fetchAllAccountQuotas(mode: mode)
         if result.accounts.isEmpty,
            let firstError = result.orderedEmails.compactMap({ result.accountErrors[$0] }).first {
             throw AntigravityError.apiFailed(firstError)
@@ -1076,11 +1159,246 @@ actor AntigravityParser {
         return toolQuota(from: result.accounts)
     }
 
-    func fetchQuota(forAccountEmail email: String) async throws -> AGAccountQuota {
+    func fetchQuota(
+        forAccountEmail email: String,
+        mode: AntigravityQuotaSourceMode = .auto,
+        now: Date = Date()
+    ) async throws -> AGAccountQuota {
+        if mode != .apiOnly, let t3CachesDir {
+            let t3Snapshot = Self.parseT3CacheQuotas(in: t3CachesDir, settingsURL: t3SettingsURL, now: now)
+            if let match = t3Snapshot.accounts.first(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }),
+               mode == .t3CacheOnly || t3Snapshot.isFresh {
+                return match
+            }
+            if mode == .t3CacheOnly {
+                throw AntigravityError.noT3Cache
+            }
+        } else if mode == .t3CacheOnly {
+            throw AntigravityError.noT3Cache
+        }
+
         guard let cred = try await credentials().first(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) else {
             throw AntigravityError.noAuthFile
         }
         return try await fetchAccountQuota(for: cred)
+    }
+
+    static func parseT3CacheQuotas(
+        in cachesDir: URL,
+        settingsURL: URL? = nil,
+        now: Date = Date()
+    ) -> AGT3CacheSnapshot {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: cachesDir, includingPropertiesForKeys: nil) else {
+            return AGT3CacheSnapshot(accounts: [], latestCheckedAt: nil, isFresh: false)
+        }
+        let matching = files
+            .filter { $0.lastPathComponent.hasPrefix("antigravity") && $0.pathExtension == "json" }
+            .sorted {
+                $0.deletingPathExtension().lastPathComponent
+                    .localizedStandardCompare($1.deletingPathExtension().lastPathComponent) == .orderedAscending
+            }
+
+        let activeInstances = activeT3AntigravityInstances(from: settingsURL)
+
+        let decoder = JSONDecoder()
+        var decoded: [(file: URL, instanceId: String, displayNameOverride: String?, payload: T3AntigravityCacheFile, groups: [AGQuotaGroup], checkedAt: Date?, statusMessage: String?)] = []
+
+        for file in matching {
+            guard let data = try? Data(contentsOf: file),
+                  let payload = try? decoder.decode(T3AntigravityCacheFile.self, from: data) else {
+                continue
+            }
+            let instanceId = payload.instanceId?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .nilIfEmpty ?? file.deletingPathExtension().lastPathComponent
+            if let activeInstances {
+                guard let config = activeInstances[instanceId], config.enabled != false else {
+                    continue
+                }
+            }
+            if payload.enabled == false { continue }
+            guard payload.auth?.status?.caseInsensitiveCompare("authenticated") == .orderedSame else { continue }
+            let windows = payload.usageLimits?.windows ?? []
+            let groups = decodeT3CacheQuotaGroups(from: windows)
+            let checkedAt = payload.usageLimits?.checkedAt.flatMap(parseISO8601Flexible)
+                ?? payload.checkedAt.flatMap(parseISO8601Flexible)
+            let statusMessage: String? = {
+                if groups.isEmpty, payload.usageLimits?.needsUsageAccess == true {
+                    return String(localized: "T3 Code 尚未获取该账号的额度访问权限，请在 T3 Code 中完成额度授权。")
+                }
+                return nil
+            }()
+            let displayNameOverride = activeInstances?[instanceId]?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            decoded.append((
+                file: file,
+                instanceId: instanceId,
+                displayNameOverride: displayNameOverride,
+                payload: payload,
+                groups: groups,
+                checkedAt: checkedAt,
+                statusMessage: statusMessage
+            ))
+        }
+
+        guard !decoded.isEmpty else {
+            return AGT3CacheSnapshot(accounts: [], latestCheckedAt: nil, isFresh: false)
+        }
+
+        let baseNames = decoded.map { item -> String in
+            if let override = item.displayNameOverride {
+                return override.replacingOccurrences(of: ",", with: " ")
+            }
+            let raw = item.payload.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let raw, !raw.isEmpty {
+                return raw.replacingOccurrences(of: ",", with: " ")
+            }
+            return item.instanceId.replacingOccurrences(of: ",", with: " ")
+        }
+        var nameCounts: [String: Int] = [:]
+        for name in baseNames {
+            nameCounts[name.lowercased(), default: 0] += 1
+        }
+
+        var accounts: [AGAccountQuota] = []
+        accounts.reserveCapacity(decoded.count)
+        for (index, item) in decoded.enumerated() {
+            let base = baseNames[index]
+            let label: String
+            if (nameCounts[base.lowercased()] ?? 0) > 1 {
+                label = "\(base) (\(item.instanceId))"
+            } else {
+                label = base
+            }
+            let inferredTier = inferT3CacheTier(groups: item.groups, models: item.payload.models)
+            accounts.append(
+                AGAccountQuota(
+                    email: label,
+                    tier: inferredTier,
+                    groups: item.groups,
+                    sourceKind: .t3Cache,
+                    checkedAt: item.checkedAt,
+                    statusMessage: item.statusMessage
+                )
+            )
+        }
+
+        let latestCheckedAt = decoded.compactMap(\.checkedAt).max()
+        let isFresh = latestCheckedAt.map { now.timeIntervalSince($0) <= t3CacheFreshnessWindow } ?? false
+        return AGT3CacheSnapshot(accounts: accounts, latestCheckedAt: latestCheckedAt, isFresh: isFresh)
+    }
+
+    private static func activeT3AntigravityInstances(from settingsURL: URL?) -> [String: T3SettingsFile.ProviderInstance]? {
+        guard let settingsURL,
+              let data = try? Data(contentsOf: settingsURL),
+              let settings = try? JSONDecoder().decode(T3SettingsFile.self, from: data),
+              let instances = settings.providerInstances else {
+            return nil
+        }
+        var active: [String: T3SettingsFile.ProviderInstance] = [:]
+        for (id, instance) in instances {
+            let isAntigravity = instance.driver?.caseInsensitiveCompare("antigravity") == .orderedSame
+                || id.lowercased().hasPrefix("antigravity")
+            if isAntigravity {
+                active[id] = instance
+            }
+        }
+        return active
+    }
+
+    private static func decodeT3CacheQuotaGroups(from windows: [T3AntigravityCacheFile.Window]) -> [AGQuotaGroup] {
+        struct Builder {
+            var displayName: String
+            var fiveHour: AGWindow?
+            var weekly: AGWindow?
+        }
+
+        var builders: [String: Builder] = [:]
+
+        for raw in windows {
+            let groupID = t3QuotaGroupID(from: raw.id)
+            let isWeekly = raw.kind?.caseInsensitiveCompare("weekly") == .orderedSame
+                || raw.id.hasSuffix("-weekly")
+                || (raw.windowDurationMins ?? 0) >= 1_440
+            let kind: AGWindow.Kind = isWeekly ? .weekly : .fiveHour
+            let remainingFraction: Double? = raw.usedPercent.flatMap { used in
+                guard used.isFinite else { return nil }
+                return min(1.0, max(0.0, (100.0 - used) / 100.0))
+            }
+            let resetTime = raw.resetsAt.flatMap(parseISO8601Flexible)
+            let window = AGWindow(
+                kind: kind,
+                remainingFraction: remainingFraction,
+                resetTime: resetTime,
+                description: raw.label
+            )
+
+            let defaultDisplayName: String = {
+                if let label = raw.label {
+                    if let sep = label.range(of: " · ") {
+                        let prefix = String(label[..<sep.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !prefix.isEmpty { return prefix }
+                    }
+                    let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+                if groupID == "gemini" { return "Gemini Models" }
+                if groupID == "3p" { return "Claude and GPT models" }
+                return groupID
+            }()
+
+            var builder = builders[groupID] ?? Builder(displayName: defaultDisplayName, fiveHour: nil, weekly: nil)
+            switch kind {
+            case .fiveHour:
+                if builder.fiveHour == nil { builder.fiveHour = window }
+            case .weekly:
+                if builder.weekly == nil { builder.weekly = window }
+            }
+            builders[groupID] = builder
+        }
+
+        func rank(_ id: String) -> Int {
+            if id == "gemini" { return 0 }
+            if id.hasPrefix("gemini-") { return 1 }
+            if id == "3p" { return 2 }
+            return 3
+        }
+
+        return builders.keys.sorted { a, b in
+            let ra = rank(a), rb = rank(b)
+            if ra != rb { return ra < rb }
+            return a < b
+        }.compactMap { id in
+            guard let builder = builders[id] else { return nil }
+            return AGQuotaGroup(
+                id: id,
+                displayName: builder.displayName,
+                fiveHour: builder.fiveHour,
+                weekly: builder.weekly
+            )
+        }
+    }
+
+    private static func inferT3CacheTier(
+        groups: [AGQuotaGroup],
+        models: [T3AntigravityCacheFile.Model]?
+    ) -> AGTier {
+        let hasThirdPartyGroup = groups.contains { $0.id.caseInsensitiveCompare("3p") == .orderedSame }
+        let hasPaidModel = (models ?? []).contains { model in
+            let slug = (model.slug ?? "").lowercased()
+            return slug.contains("claude") || slug.contains("gpt") || slug.contains("pro")
+        }
+        if hasThirdPartyGroup || hasPaidModel {
+            return AGTier(id: "g1-pro-tier", name: "Google AI Pro", source: .paidTier)
+        }
+        return AGTier(id: "free-tier", name: "Free", source: .paidTier)
+    }
+
+    private static func t3QuotaGroupID(from windowID: String) -> String {
+        for suffix in ["-wtu-weekly", "-wtu-5h", "-weekly", "-5h"] where windowID.hasSuffix(suffix) {
+            let prefix = String(windowID.dropLast(suffix.count))
+            if !prefix.isEmpty { return prefix }
+        }
+        return windowID.components(separatedBy: "-").first ?? windowID
     }
 
     /// Fetches quota for a single credential (cli-proxy auth file or OpenPulse-owned OAuth account).
@@ -1113,7 +1431,7 @@ actor AntigravityParser {
 
         let (projectId, tier) = try await fetchProjectAndTier(token: token)
         let groups = try await fetchQuotaSummary(token: token, projectId: projectId)
-        return AGAccountQuota(email: email, tier: tier, groups: groups)
+        return AGAccountQuota(email: email, tier: tier, groups: groups, sourceKind: .api, checkedAt: Date())
     }
 
     // MARK: - Auth
@@ -1412,13 +1730,63 @@ struct AGTier: Codable, Sendable {
     }
 }
 
+enum AntigravityQuotaSourceMode: String, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case t3CacheOnly = "t3Cache"
+    case apiOnly = "api"
+
+    static let storageKey = "ag.quotaSourceMode"
+
+    var id: String { rawValue }
+
+    static func current(defaults: UserDefaults = .standard) -> Self {
+        guard let raw = defaults.string(forKey: storageKey),
+              let mode = Self(rawValue: raw) else {
+            return .auto
+        }
+        return mode
+    }
+}
+
+enum AGAccountSourceKind: String, Codable, Sendable {
+    case api
+    case t3Cache
+}
+
+struct AGT3CacheSnapshot: Sendable {
+    let accounts: [AGAccountQuota]
+    let latestCheckedAt: Date?
+    let isFresh: Bool
+}
+
 /// Quota data for one Antigravity account, grouped by provider (Gemini / third-party) and time window.
 struct AGAccountQuota: Codable, Sendable, Identifiable {
-    /// Derived from the auth file name, e.g. "user@gmail.com"
+    /// Account identifier / display label (email for API accounts, displayName for T3 cache accounts)
     let email: String
     let tier: AGTier?
     let groups: [AGQuotaGroup]
+    let sourceKind: AGAccountSourceKind?
+    let checkedAt: Date?
+    let statusMessage: String?
     var id: String { email }
+
+    var isFromT3Cache: Bool { sourceKind == .t3Cache }
+
+    init(
+        email: String,
+        tier: AGTier?,
+        groups: [AGQuotaGroup],
+        sourceKind: AGAccountSourceKind? = nil,
+        checkedAt: Date? = nil,
+        statusMessage: String? = nil
+    ) {
+        self.email = email
+        self.tier = tier
+        self.groups = groups
+        self.sourceKind = sourceKind
+        self.checkedAt = checkedAt
+        self.statusMessage = statusMessage
+    }
 
     private var hasConsumerProQuotaWindows: Bool {
         if let gemini = groups.first(where: { $0.id.caseInsensitiveCompare("gemini") == .orderedSame }) {
@@ -1734,11 +2102,21 @@ struct AGQuotaFetchResult: Sendable {
     let accounts: [AGAccountQuota]
     let orderedEmails: [String]
     let accountErrors: [String: String]
+    let source: AGAccountSourceKind
+    let observedAt: Date?
 
-    init(accounts: [AGAccountQuota], orderedEmails: [String], accountErrors: [String: String] = [:]) {
+    init(
+        accounts: [AGAccountQuota],
+        orderedEmails: [String],
+        accountErrors: [String: String] = [:],
+        source: AGAccountSourceKind = .api,
+        observedAt: Date? = nil
+    ) {
         self.accounts = accounts
         self.orderedEmails = orderedEmails
         self.accountErrors = accountErrors
+        self.source = source
+        self.observedAt = observedAt
     }
 }
 
@@ -1820,16 +2198,64 @@ private struct AGTokenRefreshResponse: Decodable {
     }
 }
 
+private struct T3SettingsFile: Decodable {
+    struct ProviderInstance: Decodable {
+        let driver: String?
+        let displayName: String?
+        let enabled: Bool?
+    }
+    let providerInstances: [String: ProviderInstance]?
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+private struct T3AntigravityCacheFile: Decodable {
+    struct Auth: Decodable {
+        let status: String?
+        let type: String?
+        let label: String?
+    }
+    struct Model: Decodable {
+        let slug: String?
+    }
+    struct UsageLimits: Decodable {
+        let checkedAt: String?
+        let needsUsageAccess: Bool?
+        let windows: [Window]?
+    }
+    struct Window: Decodable {
+        let id: String
+        let kind: String?
+        let label: String?
+        let usedPercent: Double?
+        let resetsAt: String?
+        let windowDurationMins: Int?
+    }
+
+    let instanceId: String?
+    let displayName: String?
+    let enabled: Bool?
+    let status: String?
+    let checkedAt: String?
+    let auth: Auth?
+    let models: [Model]?
+    let usageLimits: UsageLimits?
+}
+
 // MARK: - Errors
 
 enum AntigravityError: Error, LocalizedError {
     case noAuthFile
+    case noT3Cache
     case tokenParseFailure
     case apiFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .noAuthFile: "Antigravity auth file not found in ~/.cli-proxy-api/"
+        case .noT3Cache: String(localized: "未在 ~/.t3/caches 中找到有效的 T3 Code Antigravity 额度缓存。")
         case .tokenParseFailure: "Could not parse access_token from Antigravity auth file."
         case .apiFailed(let msg): "Antigravity API error: \(msg)"
         }

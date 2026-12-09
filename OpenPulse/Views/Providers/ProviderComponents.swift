@@ -876,13 +876,16 @@ private struct UnifiedAntigravityAccount: Identifiable {
     let quotaError: String?
     let isOpenPulseOwned: Bool
     let hasLocalAuthFile: Bool
+    let isFromT3Cache: Bool
 
     var id: String { email.lowercased() }
 }
 
 struct AntigravityProviderContent: View {
+    @Environment(\.colorScheme) private var colorScheme
     let appStore: AppStore
     @AppStorage("ag.hiddenAccountEmails") private var hiddenAccountEmailsRaw = ""
+    @AppStorage(AntigravityQuotaSourceMode.storageKey) private var quotaSourceModeRaw = AntigravityQuotaSourceMode.auto.rawValue
     @State private var ownedAccounts: [AGStoredAccount] = []
     @State private var localAuthEmails: Set<String> = []
     @State private var pendingDeletionAccount: UnifiedAntigravityAccount?
@@ -890,20 +893,60 @@ struct AntigravityProviderContent: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
 
+    private var quotaSourceMode: AntigravityQuotaSourceMode {
+        AntigravityQuotaSourceMode(rawValue: quotaSourceModeRaw) ?? .auto
+    }
+
+    private var isShowingT3Cache: Bool {
+        switch quotaSourceMode {
+        case .t3CacheOnly:
+            return true
+        case .apiOnly:
+            return false
+        case .auto:
+            let synced = appStore.syncService?.latestAntigravityAccounts ?? []
+            return !synced.isEmpty && synced.allSatisfy(\.isFromT3Cache)
+        }
+    }
+
+    private var staleT3CacheObservedAt: Date? {
+        guard isShowingT3Cache,
+              let observedAt = appStore.syncService?.latestAntigravityQuotaObservedAt,
+              Date().timeIntervalSince(observedAt) > AntigravityParser.t3CacheFreshnessWindow else {
+            return nil
+        }
+        return observedAt
+    }
+
     private var hiddenAccountEmails: Set<String> {
         Set(hiddenAccountEmailsRaw.components(separatedBy: ",").filter { !$0.isEmpty })
     }
 
     private var unifiedAccounts: [UnifiedAntigravityAccount] {
+        let synced = appStore.syncService?.latestAntigravityAccounts ?? []
+        if isShowingT3Cache {
+            return synced
+                .filter(\.isFromT3Cache)
+                .map { account in
+                    UnifiedAntigravityAccount(
+                        email: account.email,
+                        quota: account,
+                        quotaError: nil,
+                        isOpenPulseOwned: false,
+                        hasLocalAuthFile: false,
+                        isFromT3Cache: true
+                    )
+                }
+        }
+
         let ownedSet = Set(ownedAccounts.map { $0.email.lowercased() })
         let localSet = Set(localAuthEmails.map { $0.lowercased() })
-        let synced = appStore.syncService?.latestAntigravityAccounts ?? []
         let errors = appStore.syncService?.latestAntigravityAccountErrors ?? [:]
         let errorsByLower = Dictionary(errors.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         var merged: [UnifiedAntigravityAccount] = []
 
-        for account in synced {
+        for account in synced where !account.isFromT3Cache {
             let key = account.email.lowercased()
             if seen.insert(key).inserted {
                 merged.append(UnifiedAntigravityAccount(
@@ -911,7 +954,8 @@ struct AntigravityProviderContent: View {
                     quota: account,
                     quotaError: errorsByLower[key],
                     isOpenPulseOwned: ownedSet.contains(key),
-                    hasLocalAuthFile: localSet.contains(key)
+                    hasLocalAuthFile: localSet.contains(key),
+                    isFromT3Cache: false
                 ))
             }
         }
@@ -923,7 +967,8 @@ struct AntigravityProviderContent: View {
                     quota: nil,
                     quotaError: errorsByLower[key],
                     isOpenPulseOwned: true,
-                    hasLocalAuthFile: localSet.contains(key)
+                    hasLocalAuthFile: localSet.contains(key),
+                    isFromT3Cache: false
                 ))
             }
         }
@@ -935,7 +980,8 @@ struct AntigravityProviderContent: View {
                     quota: nil,
                     quotaError: errorsByLower[key],
                     isOpenPulseOwned: false,
-                    hasLocalAuthFile: true
+                    hasLocalAuthFile: true,
+                    isFromT3Cache: false
                 ))
             }
         }
@@ -947,20 +993,66 @@ struct AntigravityProviderContent: View {
                     quota: nil,
                     quotaError: errorsByLower[key],
                     isOpenPulseOwned: ownedSet.contains(key),
-                    hasLocalAuthFile: localSet.contains(key)
+                    hasLocalAuthFile: localSet.contains(key),
+                    isFromT3Cache: false
                 ))
             }
         }
         return merged
     }
 
+    private var quotaSourceDescription: LocalizedStringKey {
+        switch quotaSourceMode {
+        case .auto:
+            "优先零开销读取 ~/.t3/caches/antigravity*.json；缓存过期或不存在时回退到 Google OAuth API。"
+        case .t3CacheOnly:
+            "仅读取 ~/.t3/caches/antigravity*.json 本地实时缓存，不向 Google 发起网络请求。"
+        case .apiOnly:
+            "仅使用 OpenPulse OAuth 登录与本地代理授权，通过 Google API 刷新额度。"
+        }
+    }
+
     var body: some View {
         SettingsCard(
-            title: "Google 账号与菜单栏显示",
-            subtitle: "统一管理 OAuth 登录与本地代理授权账号，可按账号控制是否在菜单栏中显示。"
+            title: "Antigravity 账号与额度来源",
+            subtitle: "支持零开销读取 T3 Code 本地缓存或通过 Google OAuth 刷新额度，可按账号控制是否在菜单栏中显示。"
         ) {
             VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("额度来源")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Picker("额度来源", selection: Binding(
+                            get: { quotaSourceMode },
+                            set: { newMode in
+                                guard newMode != quotaSourceMode else { return }
+                                quotaSourceModeRaw = newMode.rawValue
+                                runAsyncAction {
+                                    await appStore.syncService?.setAntigravityQuotaSourceMode(newMode)
+                                    try await reload()
+                                }
+                            }
+                        )) {
+                            Text("自动").tag(AntigravityQuotaSourceMode.auto)
+                            Text("T3 缓存").tag(AntigravityQuotaSourceMode.t3CacheOnly)
+                            Text("OAuth API").tag(AntigravityQuotaSourceMode.apiOnly)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 280)
+                        .disabled(isWorking || isLoading)
+                        Spacer(minLength: 0)
+                    }
+                    Text(quotaSourceDescription)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 AntigravityAccountActions(
+                    sourceMode: quotaSourceMode,
+                    isShowingT3Cache: isShowingT3Cache,
                     isWorking: isWorking || isLoading,
                     onLogin: {
                         loginAccount()
@@ -972,6 +1064,31 @@ struct AntigravityProviderContent: View {
                         }
                     }
                 )
+
+                if let staleDate = staleT3CacheObservedAt {
+                    let formatted = staleDate.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "clock.badge.exclamationmark")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.orange)
+                            .padding(.top, 1)
+                        Text("T3 Code 本地缓存已超过 15 分钟未更新（上次同步：\(formatted)）。打开 T3 Code 后会自动实时更新。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        Color.orange.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.75)
+                    }
+                }
 
                 if let errorMessage { ProviderMessage(text: errorMessage, isError: true) }
 
@@ -985,11 +1102,17 @@ struct AntigravityProviderContent: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 8)
+                    } else if quotaSourceMode == .t3CacheOnly {
+                        ProviderEmptyState(
+                            icon: "internaldrive",
+                            title: "未检测到 T3 Code 额度缓存",
+                            description: "请先在 T3 Code 中登录 Antigravity 账号并等待其写入 ~/.t3/caches/antigravity*.json，或切换为「自动 / OAuth API」。"
+                        )
                     } else {
                         ProviderEmptyState(
                             icon: "person.badge.plus",
                             title: "尚未获取账号额度",
-                            description: "点按「添加 Google 账号」完成授权，或刷新已配置的本地代理文件。"
+                            description: "点按「添加 Google 账号」完成授权，或刷新已配置的本地缓存与代理文件。"
                         )
                     }
                 } else {
@@ -1002,10 +1125,10 @@ struct AntigravityProviderContent: View {
                                 onToggleMenuBar: { isVisible in
                                     setHiddenAccount(entry.email, isVisible)
                                 },
-                                onReauthenticate: {
+                                onReauthenticate: entry.isFromT3Cache ? nil : {
                                     loginAccount(loginHint: entry.email)
                                 },
-                                onDelete: {
+                                onDelete: entry.isFromT3Cache ? nil : {
                                     if entry.hasLocalAuthFile {
                                         pendingDeletionAccount = entry
                                     } else {
@@ -1128,23 +1251,40 @@ struct AntigravityProviderContent: View {
 }
 
 private struct AntigravityAccountActions: View {
+    let sourceMode: AntigravityQuotaSourceMode
+    let isShowingT3Cache: Bool
     let isWorking: Bool
     let onLogin: () -> Void
     let onRefresh: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: onLogin) {
-                Label("添加 Google 账号", systemImage: "plus")
-            }
-            .buttonStyle(.borderedProminent)
+            if sourceMode == .t3CacheOnly {
+                Button(action: onRefresh) {
+                    Label("刷新缓存", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+            } else if isShowingT3Cache {
+                Button(action: onRefresh) {
+                    Label("刷新额度", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
 
-            Button {
-                onRefresh()
-            } label: {
-                Label("刷新额度", systemImage: "arrow.clockwise")
+                Button(action: onLogin) {
+                    Label("添加 Google 账号", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button(action: onLogin) {
+                    Label("添加 Google 账号", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button(action: onRefresh) {
+                    Label("刷新额度", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
 
             if isWorking { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)
@@ -1159,8 +1299,8 @@ private struct AGUnifiedAccountPlate: View {
     let isVisibleInMenuBar: Bool
     let isWorking: Bool
     let onToggleMenuBar: (Bool) -> Void
-    let onReauthenticate: () -> Void
-    let onDelete: () -> Void
+    let onReauthenticate: (() -> Void)?
+    let onDelete: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1187,6 +1327,8 @@ private struct AGUnifiedAccountPlate: View {
                         AGCompactGroupTile(group: group)
                     }
                 }
+            } else if let statusMessage = entry.quota?.statusMessage {
+                ProviderMessage(text: statusMessage, isError: true)
             } else if entry.quotaError == nil {
                 Text("等待首次额度同步")
                     .font(.system(size: 11.5))
@@ -1209,6 +1351,11 @@ private struct AGUnifiedAccountPlate: View {
         .opacity(isVisibleInMenuBar ? 1 : 0.68)
     }
 
+    private var sourceBadgeLabel: String {
+        if entry.isFromT3Cache { return String(localized: "T3 缓存") }
+        return entry.isOpenPulseOwned ? String(localized: "OAuth 登录") : String(localized: "本地授权")
+    }
+
     private var identity: some View {
         let brand = Tool.antigravity.brandAccentColor(for: colorScheme)
         return HStack(alignment: .center, spacing: 10) {
@@ -1216,7 +1363,7 @@ private struct AGUnifiedAccountPlate: View {
                 Circle()
                     .fill(brand.opacity(colorScheme == .dark ? 0.18 : 0.11))
                     .frame(width: 28, height: 28)
-                Image(systemName: "person.fill")
+                Image(systemName: entry.isFromT3Cache ? "bolt.horizontal.fill" : "person.fill")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(brand)
             }
@@ -1228,15 +1375,21 @@ private struct AGUnifiedAccountPlate: View {
                         .textSelection(.enabled)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if let quota = entry.quota {
+                    if let quota = entry.quota, (!entry.isFromT3Cache || quota.tier != nil) {
                         AGTierBadge(account: quota)
                     }
-                    Text(entry.isOpenPulseOwned ? String(localized: "OAuth 登录") : String(localized: "本地授权"))
+                    Text(sourceBadgeLabel)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05), in: Capsule())
+                    if entry.isFromT3Cache, let checkedAt = entry.quota?.checkedAt {
+                        Text(checkedAt.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .monospacedDigit()
+                    }
                 }
             }
         }
@@ -1257,31 +1410,35 @@ private struct AGUnifiedAccountPlate: View {
                 .labelsHidden()
             }
 
-            if entry.quotaError != nil {
-                Button("重新登录", action: onReauthenticate)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(isWorking)
-                    .help("通过 Google OAuth 重新登录此账号")
-            } else {
-                Button("重新登录", action: onReauthenticate)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isWorking)
-                    .help("通过 Google OAuth 重新登录此账号")
+            if let onReauthenticate {
+                if entry.quotaError != nil {
+                    Button("重新登录", action: onReauthenticate)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isWorking)
+                        .help("通过 Google OAuth 重新登录此账号")
+                } else {
+                    Button("重新登录", action: onReauthenticate)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isWorking)
+                        .help("通过 Google OAuth 重新登录此账号")
+                }
             }
 
-            Button(role: .destructive, action: onDelete) {
-                Image(systemName: "trash")
-                    .font(.system(size: 12))
-                    .frame(width: 26, height: 26)
+            if let onDelete {
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.borderless)
+                .disabled(isWorking)
+                .help(entry.hasLocalAuthFile
+                    ? String(localized: "删除账号并将本地授权文件移至废纸篓")
+                    : String(localized: "删除已保存的 Google 账号"))
+                .accessibilityLabel("删除")
             }
-            .buttonStyle(.borderless)
-            .disabled(isWorking)
-            .help(entry.hasLocalAuthFile
-                ? String(localized: "删除账号并将本地授权文件移至废纸篓")
-                : String(localized: "删除已保存的 Google 账号"))
-            .accessibilityLabel("删除")
         }
     }
 }

@@ -2216,10 +2216,12 @@ struct AntigravityMultiAccountCard: View {
 
     var body: some View {
         let visible = visibleAccounts
+        let sections = MenuBarAccountOrdering.groupAntigravityAccountsByTier(visible)
+        let showSectionHeaders = sections.count > 1
         let columns = matrixColumns
         let allEmails = visible.map(\.email)
         let accent = menuBarToolAccentColor(for: .antigravity, colorScheme: colorScheme)
-        let canReorder = visible.count > 1
+        let canReorderAny = sections.contains { $0.accounts.count > 1 }
 
         MenuBarToolShell(tool: .antigravity) {
             MenuBarToolIdentity(
@@ -2227,11 +2229,13 @@ struct AntigravityMultiAccountCard: View {
                 accountCount: visible.count > 1 ? visible.count : nil
             ) {
                 HStack(spacing: 5) {
-                    if canReorder {
+                    if canReorderAny {
                         MenuBarAccountSortSwitcher(
                             modeRaw: $sortModeRaw,
                             accent: accent
                         )
+                    }
+                    if visible.count > 1 {
                         AGDisplayModeSwitcher(mode: $antigravityDisplayMode)
                     }
                     ConfigShortcutButton(tool: .antigravity)
@@ -2292,23 +2296,38 @@ struct AntigravityMultiAccountCard: View {
                         .padding(.horizontal, MenuBarGrid.horizontalInset)
 
                     VStack(spacing: 0) {
-                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, account in
-                            if index > 0 {
-                                MenuBarHairline(opacity: 0.06)
+                        ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
+                            if sectionIndex > 0 {
+                                MenuBarHairline(opacity: 0.12)
                                     .padding(.horizontal, MenuBarGrid.horizontalInset)
+                                    .padding(.top, 4)
                             }
-                            agReorderableRow(
-                                account: account,
-                                allEmails: allEmails,
-                                currentAccounts: visible,
-                                accent: accent,
-                                canReorder: canReorder
-                            ) {
-                                AGMenuBarMatrixRow(
+                            if showSectionHeaders {
+                                tierSectionHeader(
+                                    title: section.title,
+                                    count: section.accounts.count,
+                                    isPaid: section.isPaid,
+                                    accent: accent
+                                )
+                            }
+                            ForEach(Array(section.accounts.enumerated()), id: \.element.id) { index, account in
+                                if index > 0 {
+                                    MenuBarHairline(opacity: 0.06)
+                                        .padding(.horizontal, MenuBarGrid.horizontalInset)
+                                }
+                                agReorderableRow(
                                     account: account,
                                     allEmails: allEmails,
-                                    columns: columns
-                                )
+                                    currentAccounts: section.accounts,
+                                    accent: accent,
+                                    canReorder: section.accounts.count > 1
+                                ) {
+                                    AGMenuBarMatrixRow(
+                                        account: account,
+                                        allEmails: allEmails,
+                                        columns: columns
+                                    )
+                                }
                             }
                         }
                     }
@@ -2318,19 +2337,34 @@ struct AntigravityMultiAccountCard: View {
                 VStack(spacing: 0) {
                     MenuBarHairline(opacity: 0.06)
                     VStack(spacing: 0) {
-                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, account in
-                            if index > 0 {
-                                MenuBarHairline(opacity: 0.06)
+                        ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
+                            if sectionIndex > 0 {
+                                MenuBarHairline(opacity: 0.12)
                                     .padding(.horizontal, MenuBarGrid.horizontalInset)
+                                    .padding(.top, 4)
                             }
-                            agReorderableRow(
-                                account: account,
-                                allEmails: allEmails,
-                                currentAccounts: visible,
-                                accent: accent,
-                                canReorder: canReorder
-                            ) {
-                                AGMenuBarAccountQuotaBody(account: account)
+                            if showSectionHeaders {
+                                tierSectionHeader(
+                                    title: section.title,
+                                    count: section.accounts.count,
+                                    isPaid: section.isPaid,
+                                    accent: accent
+                                )
+                            }
+                            ForEach(Array(section.accounts.enumerated()), id: \.element.id) { index, account in
+                                if index > 0 {
+                                    MenuBarHairline(opacity: 0.06)
+                                        .padding(.horizontal, MenuBarGrid.horizontalInset)
+                                }
+                                agReorderableRow(
+                                    account: account,
+                                    allEmails: allEmails,
+                                    currentAccounts: section.accounts,
+                                    accent: accent,
+                                    canReorder: section.accounts.count > 1
+                                ) {
+                                    AGMenuBarAccountQuotaBody(account: account)
+                                }
                             }
                         }
                     }
@@ -2338,6 +2372,30 @@ struct AntigravityMultiAccountCard: View {
                 }
             }
         }
+    }
+
+    private func tierSectionHeader(title: String, count: Int, isPaid: Bool, accent: Color) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .bold))
+                .tracking(0.55)
+                .foregroundStyle(isPaid ? accent : .secondary)
+            Text("\(count)")
+                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(isPaid ? accent.opacity(0.85) : Color.secondary)
+                .padding(.horizontal, 4.5)
+                .padding(.vertical, 1)
+                .background(
+                    (isPaid ? accent : Color.primary).opacity(
+                        colorScheme == .dark ? (isPaid ? 0.16 : 0.08) : (isPaid ? 0.10 : 0.05)
+                    ),
+                    in: Capsule()
+                )
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, MenuBarGrid.horizontalInset)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder
@@ -2349,7 +2407,11 @@ struct AntigravityMultiAccountCard: View {
         canReorder: Bool,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let isDropTarget = dropTargetEmail == account.email && draggingEmail != nil && draggingEmail != account.email
+        let groupEmails = Set(currentAccounts.map(\.email))
+        let isDropTarget = dropTargetEmail == account.email
+            && draggingEmail != nil
+            && draggingEmail != account.email
+            && (draggingEmail.map { groupEmails.contains($0) } ?? false)
         let row = content()
             .overlay(alignment: .top) {
                 if isDropTarget {
@@ -2378,10 +2440,11 @@ struct AntigravityMultiAccountCard: View {
                     guard let raw = items.first,
                           raw.hasPrefix("ag-acct:") else { return false }
                     let dragged = String(raw.dropFirst("ag-acct:".count))
+                    guard groupEmails.contains(dragged) else { return false }
                     reorderAccount(dragged, to: account.email, currentAccounts: currentAccounts)
                     return true
                 } isTargeted: { targeted in
-                    if targeted {
+                    if targeted, let draggingEmail, groupEmails.contains(draggingEmail) {
                         dropTargetEmail = account.email
                     } else if dropTargetEmail == account.email {
                         dropTargetEmail = nil

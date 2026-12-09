@@ -641,6 +641,70 @@ struct LocalQuotaRefreshRegressionTests {
         #expect(try ModelContext(fixture.container).fetchCount(FetchDescriptor<QuotaRecord>()) == 0)
     }
 
+    @Test func refreshAntigravityQuotaFromT3CacheUpdatesStateAndHonorsAPIOnlyMode() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let cachesDir = fixture.root.appending(path: "t3-caches")
+        let proxyDir = fixture.root.appending(path: "empty-proxy")
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: proxyDir, withIntermediateDirectories: true)
+
+        let checkedAtString = "2026-12-09T01:25:22.416Z"
+        let checkedAt = try #require(parseISO8601Flexible(checkedAtString))
+        let cacheJSON = """
+        {
+          "instanceId": "antigravity",
+          "displayName": "T3 Work",
+          "enabled": true,
+          "auth": { "status": "authenticated" },
+          "usageLimits": {
+            "checkedAt": "\(checkedAtString)",
+            "windows": [
+              { "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 15.0, "windowDurationMins": 300 },
+              { "id": "gemini-weekly", "kind": "weekly", "label": "Gemini Models · Weekly", "usedPercent": 40.0, "windowDurationMins": 10080 }
+            ]
+          }
+        }
+        """
+        try Data(cacheJSON.utf8).write(to: cachesDir.appending(path: "antigravity.json"))
+
+        let parser = AntigravityParser(
+            brainDir: fixture.root.appending(path: "brain"),
+            proxyDir: proxyDir,
+            t3CachesDir: cachesDir,
+            accountService: nil
+        )
+        var publications = 0
+        let service = DataSyncService(
+            modelContainer: fixture.container,
+            codexAccountService: CodexAccountService(),
+            quotaSnapshotPublisher: nil,
+            restoreCachedSnapshots: false,
+            claudeParser: ClaudeCodeParser(claudeDir: fixture.root.appending(path: "claude")),
+            codexParser: CodexParser(codexDir: fixture.root.appending(path: "codex")),
+            antigravityParser: parser,
+            cacheDefaults: fixture.defaults,
+            postRefresh: { _ in publications += 1 }
+        )
+
+        await service.refreshAntigravityQuotaFromT3Cache()
+        #expect(service.latestAntigravityAccounts?.map(\.email) == ["T3 Work"])
+        #expect(service.latestAntigravityAccounts?.first?.isFromT3Cache == true)
+        #expect(service.latestAntigravityQuotaObservedAt == checkedAt)
+        #expect(publications == 1)
+
+        let storedQuota = try #require(try ModelContext(fixture.container).fetch(FetchDescriptor<QuotaRecord>()).first)
+        #expect(storedQuota.remaining == 60)
+        #expect(storedQuota.updatedAt == checkedAt)
+
+        // Switching to apiOnly prevents T3 cache FSEvents refresh from overwriting state.
+        await service.setAntigravityQuotaSourceMode(.apiOnly)
+        #expect(service.antigravityQuotaSourceMode == .apiOnly)
+        let publicationsBefore = publications
+        await service.refreshAntigravityQuotaFromT3Cache()
+        #expect(publications == publicationsBefore)
+    }
+
     @Test func backgroundMenuBarModeSkipsLocalSessionScanUntilMainWindowOpens() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }

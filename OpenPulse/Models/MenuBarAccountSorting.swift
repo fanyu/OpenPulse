@@ -184,6 +184,36 @@ enum MenuBarAccountOrdering {
         }
     }
 
+    struct AntigravityTierGroup: Identifiable, Sendable {
+        let id: String
+        let isPaid: Bool
+        let title: String
+        let accounts: [AGAccountQuota]
+    }
+
+    /// Splits sorted Antigravity accounts into Pro and Free sections when both tiers are present.
+    /// When all accounts belong to one tier, returns a single group without extra section headers.
+    static func groupAntigravityAccountsByTier(_ sortedAccounts: [AGAccountQuota]) -> [AntigravityTierGroup] {
+        guard !sortedAccounts.isEmpty else { return [] }
+        let paid = sortedAccounts.filter(\.isPaid)
+        let free = sortedAccounts.filter { !$0.isPaid }
+        guard !paid.isEmpty, !free.isEmpty else {
+            let isPaid = !paid.isEmpty
+            return [
+                AntigravityTierGroup(
+                    id: isPaid ? "pro" : "free",
+                    isPaid: isPaid,
+                    title: isPaid ? "PRO" : "FREE",
+                    accounts: sortedAccounts
+                )
+            ]
+        }
+        return [
+            AntigravityTierGroup(id: "pro", isPaid: true, title: "PRO", accounts: paid),
+            AntigravityTierGroup(id: "free", isPaid: false, title: "FREE", accounts: free)
+        ]
+    }
+
     // MARK: - Codex
 
     /// Effective remaining fraction used for Codex quota sorting.

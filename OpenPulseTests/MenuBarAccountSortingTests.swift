@@ -61,6 +61,44 @@ struct MenuBarAccountSortingTests {
         ])
     }
 
+    @Test func antigravityTierGroupingSplitsProAndFreePreservingOrder() {
+        let proA = AGAccountQuota(
+            email: "pro-a",
+            tier: AGTier(id: "g1-pro-tier", name: "Google AI Pro", source: .paidTier),
+            groups: []
+        )
+        let freeA = AGAccountQuota(
+            email: "free-a",
+            tier: AGTier(id: "free-tier", name: "Free", source: .paidTier),
+            groups: []
+        )
+        let proB = AGAccountQuota(
+            email: "pro-b",
+            tier: AGTier(id: "g1-pro-tier", name: "Google AI Pro", source: .paidTier),
+            groups: []
+        )
+        let freeB = AGAccountQuota(
+            email: "free-b",
+            tier: AGTier(id: "free-tier", name: "Free", source: .paidTier),
+            groups: []
+        )
+
+        let mixed = MenuBarAccountOrdering.groupAntigravityAccountsByTier([freeA, proA, freeB, proB])
+        #expect(mixed.map(\.id) == ["pro", "free"])
+        #expect(mixed[0].accounts.map(\.email) == ["pro-a", "pro-b"])
+        #expect(mixed[1].accounts.map(\.email) == ["free-a", "free-b"])
+
+        let allPro = MenuBarAccountOrdering.groupAntigravityAccountsByTier([proA, proB])
+        #expect(allPro.count == 1)
+        #expect(allPro[0].id == "pro")
+        #expect(allPro[0].accounts.map(\.email) == ["pro-a", "pro-b"])
+
+        let allFree = MenuBarAccountOrdering.groupAntigravityAccountsByTier([freeA, freeB])
+        #expect(allFree.count == 1)
+        #expect(allFree[0].id == "free")
+        #expect(allFree[0].accounts.map(\.email) == ["free-a", "free-b"])
+    }
+
     @Test func codexAutoSortOrdersByRemainingQuotaAndRespectsExpiredWindows() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let future = now.addingTimeInterval(3_600).timeIntervalSince1970

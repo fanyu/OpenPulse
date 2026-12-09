@@ -291,4 +291,209 @@ struct AntigravityQuotaDecodingTests {
         let isAtLeast1_3 = parts[0] > 1 || (parts[0] == 1 && parts[1] >= 3)
         #expect(isAtLeast1_3)
     }
+
+    @Test func parsesT3CacheQuotasDisambiguatesNamesAndSkipsUnauthenticated() throws {
+        let cachesDir = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-T3Cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cachesDir) }
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+
+        let now = try #require(parseISO8601Flexible("2026-12-09T01:30:00.000Z"))
+
+        let primary = """
+        {
+          "instanceId": "antigravity",
+          "displayName": "Work A",
+          "enabled": true,
+          "auth": { "status": "authenticated", "type": "oauth-personal" },
+          "checkedAt": "2026-12-09T01:25:28.076Z",
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:25:22.416Z",
+            "windows": [
+              { "id": "3p-weekly", "kind": "weekly", "label": "Claude and GPT models · Weekly", "usedPercent": 31.0, "windowDurationMins": 10080 },
+              { "id": "3p-5h", "kind": "session", "label": "Claude and GPT models · 5-hour", "usedPercent": 0.0, "windowDurationMins": 300 },
+              { "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 25.0, "resetsAt": "2026-12-09T06:25:22.000Z", "windowDurationMins": 300 },
+              { "id": "gemini-weekly", "kind": "weekly", "label": "Gemini Models · Weekly", "usedPercent": 10.0, "resetsAt": "2026-12-16T01:25:22.000Z", "windowDurationMins": 10080 }
+            ]
+          }
+        }
+        """
+        let duplicateA = """
+        {
+          "instanceId": "antigravity-2",
+          "displayName": "Shared Name",
+          "enabled": true,
+          "auth": { "status": "authenticated" },
+          "models": [{ "slug": "gemini-4-hydrogen" }],
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:26:00.000Z",
+            "windows": [
+              { "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 40.0, "windowDurationMins": 300 },
+              { "id": "gemini-weekly", "kind": "weekly", "label": "Gemini Models · Weekly", "usedPercent": 10.0, "windowDurationMins": 10080 }
+            ]
+          }
+        }
+        """
+        let duplicateB = """
+        {
+          "instanceId": "antigravity-3",
+          "displayName": "Shared Name",
+          "enabled": true,
+          "auth": { "status": "authenticated" },
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:27:00.000Z",
+            "windows": [
+              { "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 50.0, "windowDurationMins": 300 }
+            ]
+          }
+        }
+        """
+        let disabled = """
+        {
+          "instanceId": "antigravity-disabled",
+          "displayName": "Disabled",
+          "enabled": false,
+          "auth": { "status": "authenticated" },
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:28:00.000Z",
+            "windows": [{ "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 0.0 }]
+          }
+        }
+        """
+        let unauthenticated = """
+        {
+          "instanceId": "antigravity-unauth",
+          "displayName": "Unauth",
+          "enabled": true,
+          "auth": { "status": "unauthenticated" },
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:28:00.000Z",
+            "windows": [{ "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 0.0 }]
+          }
+        }
+        """
+
+        let needsUsageAccess = """
+        {
+          "instanceId": "antigravity-needs-access",
+          "displayName": "Needs Access",
+          "enabled": true,
+          "auth": { "status": "authenticated" },
+          "models": [{ "slug": "gemini-4-hydrogen" }],
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:28:00.000Z",
+            "needsUsageAccess": true,
+            "windows": []
+          }
+        }
+        """
+
+        try Data(primary.utf8).write(to: cachesDir.appending(path: "antigravity.json"))
+        try Data(duplicateA.utf8).write(to: cachesDir.appending(path: "antigravity-2.json"))
+        try Data(duplicateB.utf8).write(to: cachesDir.appending(path: "antigravity-3.json"))
+        try Data(needsUsageAccess.utf8).write(to: cachesDir.appending(path: "antigravity-needs-access.json"))
+        try Data(disabled.utf8).write(to: cachesDir.appending(path: "antigravity-disabled.json"))
+        try Data(unauthenticated.utf8).write(to: cachesDir.appending(path: "antigravity-unauth.json"))
+        try Data("{}".utf8).write(to: cachesDir.appending(path: "codex.json"))
+
+        let snapshot = AntigravityParser.parseT3CacheQuotas(in: cachesDir, now: now)
+        #expect(snapshot.isFresh == true)
+        #expect(snapshot.accounts.count == 4)
+        #expect(snapshot.accounts.map(\.email) == ["Work A", "Shared Name (antigravity-2)", "Shared Name (antigravity-3)", "Needs Access"])
+
+        let needsAccessAccount = try #require(snapshot.accounts.last)
+        #expect(needsAccessAccount.groups.isEmpty)
+        #expect(needsAccessAccount.isPaid == false)
+        #expect(needsAccessAccount.statusMessage != nil)
+
+        let workA = try #require(snapshot.accounts.first)
+        #expect(workA.isFromT3Cache == true)
+        #expect(workA.isPaid == true)
+        #expect(workA.badgeLabel == "Google AI Pro")
+        #expect(workA.groups.map(\.id) == ["gemini", "3p"])
+        #expect(workA.groups[0].displayName == "Gemini Models")
+        #expect(workA.groups[0].fiveHour?.remainingFraction == 0.75)
+        #expect(workA.groups[0].weekly?.remainingFraction == 0.9)
+        #expect(workA.groups[1].displayName == "Claude and GPT models")
+        #expect(workA.groups[1].fiveHour?.remainingFraction == 1.0)
+        #expect(workA.groups[1].weekly?.remainingFraction == 0.69)
+
+        let freeAccount = try #require(snapshot.accounts.dropFirst().first)
+        #expect(freeAccount.isFromT3Cache == true)
+        #expect(freeAccount.isPaid == false)
+        #expect(freeAccount.badgeLabel == "Free")
+
+        let staleSnapshot = AntigravityParser.parseT3CacheQuotas(in: cachesDir, now: now.addingTimeInterval(20 * 60))
+        #expect(staleSnapshot.isFresh == false)
+        #expect(staleSnapshot.accounts.count == 4)
+
+        // When T3 settings.json defines providerInstances, deleted or disabled instances
+        // are filtered out even if their old cache files remain in ~/.t3/caches.
+        let settingsURL = cachesDir.appending(path: "settings.json")
+        let settingsJSON = """
+        {
+          "providerInstances": {
+            "antigravity": { "driver": "antigravity", "displayName": "Work A Renamed", "enabled": true },
+            "antigravity-2": { "driver": "antigravity", "displayName": "Shared Name", "enabled": false }
+          }
+        }
+        """
+        try Data(settingsJSON.utf8).write(to: settingsURL)
+
+        let filteredSnapshot = AntigravityParser.parseT3CacheQuotas(in: cachesDir, settingsURL: settingsURL, now: now)
+        #expect(filteredSnapshot.accounts.map(\.email) == ["Work A Renamed"])
+    }
+
+    @Test func fetchAllAccountQuotasRespectsQuotaSourceMode() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-AGMode-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cachesDir = root.appending(path: "t3-caches")
+        let proxyDir = root.appending(path: "empty-proxy")
+        try FileManager.default.createDirectory(at: cachesDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: proxyDir, withIntermediateDirectories: true)
+
+        let cacheJSON = """
+        {
+          "instanceId": "antigravity",
+          "displayName": "T3 Primary",
+          "enabled": true,
+          "auth": { "status": "authenticated" },
+          "usageLimits": {
+            "checkedAt": "2026-12-09T01:25:00.000Z",
+            "windows": [
+              { "id": "gemini-5h", "kind": "session", "label": "Gemini Models · 5-hour", "usedPercent": 20.0, "windowDurationMins": 300 }
+            ]
+          }
+        }
+        """
+        try Data(cacheJSON.utf8).write(to: cachesDir.appending(path: "antigravity.json"))
+
+        let parser = AntigravityParser(
+            brainDir: root.appending(path: "brain"),
+            proxyDir: proxyDir,
+            t3CachesDir: cachesDir,
+            accountService: nil
+        )
+        let freshNow = try #require(parseISO8601Flexible("2026-12-09T01:30:00.000Z"))
+
+        let autoResult = try await parser.fetchAllAccountQuotas(mode: .auto, now: freshNow)
+        #expect(autoResult.source == .t3Cache)
+        #expect(autoResult.accounts.map(\.email) == ["T3 Primary"])
+
+        let t3OnlyResult = try await parser.fetchAllAccountQuotas(mode: .t3CacheOnly, now: freshNow)
+        #expect(t3OnlyResult.source == .t3Cache)
+        #expect(t3OnlyResult.accounts.count == 1)
+
+        // Even when stale, .auto falls back to T3 cache if no API credentials exist.
+        let staleAutoResult = try await parser.fetchAllAccountQuotas(mode: .auto, now: freshNow.addingTimeInterval(3600))
+        #expect(staleAutoResult.source == .t3Cache)
+        #expect(staleAutoResult.accounts.count == 1)
+
+        // .apiOnly bypasses T3 cache and fails with noAuthFile when proxy/keychain are empty.
+        do {
+            _ = try await parser.fetchAllAccountQuotas(mode: .apiOnly, now: freshNow)
+            Issue.record("Expected noAuthFile in apiOnly mode")
+        } catch AntigravityError.noAuthFile {
+            // Expected
+        }
+    }
 }
