@@ -275,7 +275,7 @@ struct NavigationAndConfigQuickOpenTests {
 @MainActor
 struct QuotaNotificationRegressionTests {
     private func fixtureDefaults() -> (UserDefaults, String) {
-        let name = "OpenPulse.NotificationFixtures." + UUID().uuidString
+        let name = makeTestDefaultsSuite("OpenPulse.NotificationFixtures")
         let defaults = UserDefaults(suiteName: name)!
         defaults.set(true, forKey: "notifications.enabled")
         defaults.set(10, forKey: "notifications.threshold")
@@ -284,7 +284,7 @@ struct QuotaNotificationRegressionTests {
 
     @Test func failedDeliveryCanRetryAndSuccessIsThrottled() async {
         let (defaults, name) = fixtureDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { removeTestDefaultsSuite(name, defaults: defaults) }
         var attempts = 0
         let date = Date(timeIntervalSince1970: 5_000)
         let service = NotificationService(defaults: defaults, now: { date }) { _, _, _ in
@@ -300,7 +300,7 @@ struct QuotaNotificationRegressionTests {
 
     @Test func expiredAndInvalidFractionsNeverDeliver() async {
         let (defaults, name) = fixtureDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { removeTestDefaultsSuite(name, defaults: defaults) }
         var deliveries = 0
         let date = Date(timeIntervalSince1970: 5_000)
         let service = NotificationService(defaults: defaults, now: { date }) { _, _, _ in deliveries += 1 }
@@ -316,7 +316,7 @@ struct QuotaNotificationRegressionTests {
 
     @Test func concurrentChecksDoNotDeliverDuplicateAlerts() async {
         let (defaults, name) = fixtureDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        defer { removeTestDefaultsSuite(name, defaults: defaults) }
         var deliveries = 0
         let date = Date(timeIntervalSince1970: 5_000)
         let service = NotificationService(defaults: defaults, now: { date }) { _, _, _ in
@@ -746,7 +746,7 @@ struct LocalQuotaRefreshRegressionTests {
     private func makeFixture() throws -> Fixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "OpenPulse-LocalQuota-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let suiteName = "OpenPulse.LocalQuotaTests.\(UUID())"
+        let suiteName = makeTestDefaultsSuite("OpenPulse.LocalQuotaTests")
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         let schema = Schema([SessionRecord.self, DailyStatsRecord.self, QuotaRecord.self])
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
@@ -976,9 +976,12 @@ struct LocalQuotaRefreshRegressionTests {
     }
 
     @Test func settingsLanguageResolutionMapsAppleLanguagesConsistently() {
-        let suiteName = "OpenPulse.SettingsLang." + UUID().uuidString
+        // `persistentDomain(forName:)` requires a domain name rather than a file path;
+        // use a fixed suite name so repeated runs never accumulate UUID `.plist` files.
+        let suiteName = "OpenPulse.SettingsLang.test"
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { removeTestDefaultsSuite(suiteName, defaults: defaults) }
 
         #expect(SettingsView.resolvedAppleLanguage(defaults: defaults, domainName: suiteName) == "system")
 
@@ -1007,9 +1010,9 @@ struct LocalQuotaRefreshRegressionTests {
     }
 
     @Test func dotTextTestPushValidatesMissingDeviceIDAndAPIKey() async {
-        let suiteName = "OpenPulse.DotTextTest." + UUID().uuidString
+        let suiteName = makeTestDefaultsSuite("OpenPulse.DotTextTest")
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer { removeTestDefaultsSuite(suiteName, defaults: defaults) }
 
         let service = DotTextAPIService()
         do {
@@ -1207,8 +1210,27 @@ struct LocalQuotaRefreshRegressionTests {
 
     private func cleanup(_ fixture: Fixture) {
         try? FileManager.default.removeItem(at: fixture.root)
-        fixture.defaults.removePersistentDomain(forName: fixture.suiteName)
+        removeTestDefaultsSuite(fixture.suiteName, defaults: fixture.defaults)
     }
+}
+
+/// Returns a temporary `.plist` path usable as a `UserDefaults(suiteName:)` domain, keeping test
+/// suites out of `~/Library/Preferences` where `cfprefsd` otherwise leaves empty `.plist` shells
+/// even after `removePersistentDomain(forName:)`.
+func makeTestDefaultsSuite(_ prefix: String) -> String {
+    FileManager.default.temporaryDirectory
+        .appending(path: "\(prefix).\(UUID().uuidString).plist")
+        .path
+}
+
+/// Clears a test `UserDefaults` suite in `cfprefsd` and removes its backing `.plist` file.
+func removeTestDefaultsSuite(_ suiteName: String, defaults: UserDefaults? = nil) {
+    (defaults ?? UserDefaults(suiteName: suiteName))?.removePersistentDomain(forName: suiteName)
+    CFPreferencesAppSynchronize(suiteName as CFString)
+    let plistURL: URL = suiteName.hasPrefix("/")
+        ? URL(fileURLWithPath: suiteName)
+        : FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Preferences/\(suiteName).plist")
+    try? FileManager.default.removeItem(at: plistURL)
 }
 
 private actor AntigravityQuotaFixtureProvider {

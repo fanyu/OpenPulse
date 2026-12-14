@@ -224,9 +224,10 @@ struct QuotaSnapshotBuilderTests {
 
     @Test
     func publisherSkipsUnchangedSnapshotsWithinThrottleWindow() async {
-        let suite = "QuotaSnapshotTests.throttle"
+        let suite = makeTestDefaultsSuite("QuotaSnapshotTests.throttle")
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
+        defer { removeTestDefaultsSuite(suite) }
 
         let store = QuotaSnapshotPublishStore(userDefaults: defaults, key: "test.state")
         let publisher = QuotaSnapshotPublisher(
@@ -241,9 +242,10 @@ struct QuotaSnapshotBuilderTests {
 
     @Test
     func cloudKitFailureAfterKeyValuePublishStillMarksSuccess() async {
-        let suite = "QuotaSnapshotTests.cloudkitFailure"
+        let suite = makeTestDefaultsSuite("QuotaSnapshotTests.cloudkitFailure")
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
+        defer { removeTestDefaultsSuite(suite) }
 
         let store = QuotaSnapshotPublishStore(userDefaults: defaults, key: "test.state.failed")
         let attempts = QuotaSnapshotPublishAttemptCounter()

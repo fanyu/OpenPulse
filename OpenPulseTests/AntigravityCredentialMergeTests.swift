@@ -409,8 +409,8 @@ struct AntigravitySessionIdentityTests {
         try Data(#"{"type":"session","version":3,"id":"33333333-3333-3333-3333-333333333333"}"#.utf8)
             .write(to: customPi.appending(path: "log.jsonl"))
 
-        let suite = "OpenPulse.SourceRegistryTests.\(UUID())"
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let suite = makeTestDefaultsSuite("OpenPulse.SourceRegistryTests")
+        defer { removeTestDefaultsSuite(suite) }
         let registry = SessionSourceRegistry(defaultsSuiteName: suite)
         registry.ensureDiscovered(homeDirectory: fixtureRoot, environment: [:])
 
@@ -576,8 +576,8 @@ struct AntigravitySessionIdentityTests {
         let h1Brain = fixtureRoot.appending(path: ".t3/userdata/providers/antigravity/h1/antigravity-acp/brain")
         try FileManager.default.createDirectory(at: h1Brain, withIntermediateDirectories: true)
 
-        let suite = "OpenPulse.RediscoverTests.\(UUID())"
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let suite = makeTestDefaultsSuite("OpenPulse.RediscoverTests")
+        defer { removeTestDefaultsSuite(suite) }
 
         let registry = SessionSourceRegistry(defaultsSuiteName: suite)
         registry.ensureDiscovered(homeDirectory: fixtureRoot, environment: [:])

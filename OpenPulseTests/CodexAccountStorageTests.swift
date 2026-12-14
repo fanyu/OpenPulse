@@ -281,9 +281,9 @@ struct CodexAccountStorageTests {
     func concurrentAutoSwitchOwnsRestartUntilCompletionAndClearsOnFailure(_ failFirstRestart: Bool) async throws {
         let fixture = try CodexAccountFixture()
         defer { fixture.cleanup() }
-        let suiteName = "codex-auto-switch-fixture-\(UUID().uuidString)"
+        let suiteName = makeTestDefaultsSuite("codex-auto-switch-fixture")
         let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer { removeTestDefaultsSuite(suiteName, defaults: defaults) }
         let restart = CodexAccountFixtureRestartGate(failFirst: failFirstRestart)
         let service = fixture.service(credentials: CodexAccountFixtureCredentials(), defaultsSuiteName: suiteName,
                                       relaunch: { try await restart.relaunch() })
@@ -570,14 +570,14 @@ private struct CodexAccountFixture {
         // Transfer a fresh instance to the actor; assertions and cleanup open
         // independent instances of the same isolated fixture domain.
         return CodexAccountService(session: URLSession(configuration: configuration),
-                                   userDefaults: UserDefaults(suiteName: defaultsSuiteName ?? rootURL.lastPathComponent)!,
+                                   userDefaults: UserDefaults(suiteName: defaultsSuiteName ?? rootURL.appending(path: "defaults.plist").path)!,
                                    storeURL: storeURL, codexAuthURL: authURL,
                                    codexConfigURL: configURL, credentialOperations: operations ?? credentials.operations,
                                    writeStoreData: writer, writeAuthData: authWriter, relaunchOperation: relaunch)
     }
 
     func cleanup() {
-        UserDefaults(suiteName: rootURL.lastPathComponent)?.removePersistentDomain(forName: rootURL.lastPathComponent)
+        removeTestDefaultsSuite(rootURL.appending(path: "defaults.plist").path)
         try? FileManager.default.removeItem(at: rootURL)
     }
 }
