@@ -20,7 +20,38 @@ OpenPulse is a native macOS menu bar app with an iOS companion target (SwiftUI, 
 
 ## Build
 
-No Makefile or npm; `scripts/` holds helper tooling, not build steps. Command-line builds follow the `xcode-concurrency` skill. No linter is configured; `project.yml` sets `SWIFT_STRICT_CONCURRENCY = complete`.
+No Makefile or npm; `scripts/` holds helper tooling, not build steps. Command-line builds follow Xcode Command Line below. No linter is configured; `project.yml` sets `SWIFT_STRICT_CONCURRENCY = complete`.
+
+## Xcode Command Line
+
+Applies to every command-line `xcodebuild` build, run, or test, from any agent. It restates the global `xcode-concurrency` skill for agents that do not load it (Gemini/Antigravity in T3); if the skill is available, it wins.
+
+- Simulator (iPhone and widget targets): use only the standing `OpenPulse` Simulator, found by exact name in `xcrun simctl list devices -j`, and pass its UDID in `-destination`. If it is missing, create it once: `xcrun simctl create OpenPulse "<current iPhone Pro device type>" <latest iOS runtime>`. Never use a generic device such as `iPhone 18 Pro`, or another project's Simulator. Only when another task is already using it, create a temporary `OpenPulse-<task>` Simulator and delete it with `xcrun simctl delete <UDID>` when the task ends. Never delete `OpenPulse`.
+- DerivedData lives only under `.worktree/DerivedData/<slot>` of the primary checkout: `sim` for macOS and Simulator build/run/test, `device` for physical devices, `wt-<name>` for a worktree at `.worktree/<name>`, `tmp-<task>` only while the needed slot is busy (`pgrep -fl "$REPO/.worktree/DerivedData/<slot>"`). Never put DerivedData anywhere else, never omit `-derivedDataPath`, and never pass `.worktree/DerivedData` itself.
+- Use this shape for `build`; do not drop any argument from `-derivedDataPath` on, except as listed below it:
+
+  ```bash
+  REPO=~/Developer/Mine/OpenPulse   # primary checkout, even when building from a worktree
+  ROOT=<checkout being built>   # $REPO or $REPO/.worktree/<name>
+  DD="$REPO/.worktree/DerivedData/<slot>"
+  MAP="$ROOT=/^wt $DD=/^dd"
+  xcodebuild build -project "$ROOT/OpenPulse.xcodeproj" -scheme <Scheme> \
+    -destination "<platform=macOS | id=Simulator UDID (iPhone schemes)>" \
+    -derivedDataPath "$DD" \
+    -clonedSourcePackagesDirPath "$REPO/.worktree/SourcePackages" \
+    COMPILATION_CACHE_ENABLE_CACHING=YES \
+    COMPILATION_CACHE_CAS_PATH="$HOME/Library/Developer/Xcode/DerivedData/CompilationCache.noindex" \
+    COMPILATION_CACHE_LIMIT_SIZE=30G \
+    SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES \
+    SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+    SWIFT_OTHER_PREFIX_MAPPINGS="$MAP" CLANG_OTHER_PREFIX_MAPPINGS="$MAP" \
+    COMPILER_INDEX_STORE_ENABLE=NO INDEX_ENABLE_DATA_STORE=NO
+  ```
+
+  - When building a binary to debug in `lldb`, or testing code that reads repository files through `#filePath`: drop the `*_ENABLE_PROJECT_PREFIX_MAPPING` and `*_OTHER_PREFIX_MAPPINGS` lines, which rewrite those paths.
+  - `archive` and builds that ship: also drop the `*_ENABLE_PREFIX_MAPPING` and index lines, so dSYMs keep real paths.
+- Result bundles go outside the repository (for example `$TMPDIR/OpenPulse-<task>.xcresult`) and are deleted once the results are reported.
+- When your task ends, delete the `tmp-<task>` slot and temporary Simulator you created, by their exact paths and UDIDs. Do not delete the shared compilation cache or `.worktree/SourcePackages`.
 
 ## Architecture
 
