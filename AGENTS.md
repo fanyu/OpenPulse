@@ -24,15 +24,8 @@ No Makefile or npm; `scripts/` holds helper tooling, not build steps. Command-li
 
 ## Xcode Command Line
 
-Applies to every command-line build, run, or test, from any agent, including those that do not load the global `xcode-concurrency` skill (Gemini/Antigravity in T3); if the skill is available, it wins.
-
-- Build, test and archive through `xcb` (`~/.agents/bin/xcb`): `xcb build -project OpenPulse.xcodeproj -scheme <Scheme>`, `xcb test ...`, `xcb archive ...`; every other argument goes to `xcodebuild` unchanged. It fills in the DerivedData slot under the primary checkout's `.worktree/DerivedData/` (`sim`, `device`, `wt-<name>` in a worktree, or a `tmp-xcb-<pid>` slot while that one is busy), `.worktree/SourcePackages`, the shared compilation cache, and prefix mapping per action (tests and archives keep real paths).
-- Mac schemes (`OpenPulse`, `OpenPulseTests`): always pass `-destination platform=macOS` (`generic/platform=macOS` to archive); without it `xcb` targets an iPhone Simulator.
-- iPhone and widget schemes: leave `-destination` out. `xcb` uses the standing Simulator `OpenPulse`, or `OpenPulse-<name>` in a worktree, and creates a missing one.
-- `--device <id>` builds for a physical device, `--debug` builds a binary to debug in `lldb`, `--dry-run` prints the full command. `xcb sim` prints the Simulator's UDID for `simctl`.
-- Never use a generic device such as `iPhone 18 Pro` or another project's Simulator. Never delete `OpenPulse`.
-- `xcb test` writes its result bundle to `$TMPDIR/xcb` and prints the path; delete it once the results are reported.
-- After removing a worktree, `xcb cleanup <name>` deletes its `wt-<name>` slot and Simulator. Do not delete the shared compilation cache or `.worktree/SourcePackages`.
+- Build, test and archive through `xcb` (`~/.agents/bin/xcb`), never a bare `xcodebuild`; it fills in the DerivedData slot, shared caches and Simulator. Read `~/.agents/skills/xcode-concurrency/SKILL.md` before worktrees, parallel builds, dependency changes or a misbehaving build, also in agents that do not load skills.
+- Use `-project OpenPulse.xcodeproj -scheme <Scheme>`. Mac schemes (`OpenPulse`, `OpenPulseTests`): always pass `-destination platform=macOS` (`generic/platform=macOS` to archive). iPhone and widget schemes: leave `-destination` out; the standing Simulator is `OpenPulse`, never delete it.
 
 ## Architecture
 
