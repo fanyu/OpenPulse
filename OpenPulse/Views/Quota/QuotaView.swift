@@ -367,7 +367,7 @@ private struct QuotaTelemetryDeck: View {
             return !(appStore.syncService?.latestAntigravityAccounts?.isEmpty ?? true)
         case .codex:
             return !(appStore.syncService?.latestCodexAccounts.isEmpty ?? true)
-        case .claudeCode, .copilot:
+        case .claudeCode, .copilot, .workbuddy:
             return false
         }
     }
@@ -436,6 +436,8 @@ private struct QuotaTelemetryDeck: View {
             QuotaCopilotCardHost(fallbackQuota: fallback)
         case .antigravity:
             QuotaAntigravityCardHost(fallbackQuota: fallback, isWideRow: isWideLayout && isFullWidth)
+        case .workbuddy:
+            QuotaWorkBuddyCardHost(fallbackQuota: fallback)
         }
     }
 }
@@ -1650,6 +1652,179 @@ private struct QuotaCopilotCardHost: View {
             await service.sync(tool: .copilot)
             localRefreshInFlight = false
         }
+    }
+}
+
+// MARK: - WorkBuddy Conservative Manual-Refresh Telemetry Card
+
+private struct QuotaWorkBuddyCardHost: View {
+    @Environment(AppStore.self) private var appStore
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.quotaTelemetryNow) private var now
+    @State private var localRefreshInFlight = false
+    let fallbackQuota: QuotaRecord?
+
+    private var isRefreshing: Bool {
+        localRefreshInFlight || (appStore.syncService?.states[.workbuddy].isRefreshing ?? false)
+    }
+
+    var body: some View {
+        let quota = appStore.syncService?.latestWorkBuddyQuota
+        let summary = appStore.syncService?.latestWorkBuddySummary
+        let lastError = appStore.syncService?.states[.workbuddy].lastError
+        let brand = Tool.workbuddy.brandAccentColor(for: colorScheme)
+
+        let subtitle: String = {
+            if let plan = quota?.planDisplayName {
+                return "\(plan) · \(String(localized: "手动刷新"))"
+            }
+            return String(localized: "仅手动刷新")
+        }()
+
+        QuotaToolShell(tool: .workbuddy) {
+            QuotaToolHeader(
+                tool: .workbuddy,
+                subtitle: subtitle,
+                isRefreshing: isRefreshing,
+                onRefresh: refresh
+            )
+        } content: {
+            VStack(spacing: 0) {
+                QuotaHairline(opacity: 0.06)
+                VStack(alignment: .leading, spacing: 14) {
+                    if let quota {
+                        let remainText = WorkBuddyQuotaSnapshot.formatCredits(quota.generalRemainingCredits)
+                        let totalText = WorkBuddyQuotaSnapshot.formatCredits(quota.generalTotalCredits)
+                        let countsFooter = String(localized: "\(remainText) / \(totalText) 积分 · \(resetDateString(for: quota.fetchedAt)) 刷新")
+                        QuotaTelemetryPanel(
+                            tool: .workbuddy,
+                            title: "通用积分余量",
+                            fraction: quota.remainingFraction,
+                            primaryValue: quotaPercentText(quota.remainingFraction),
+                            countdown: quota.resetAt.map { quotaShortResetString($0) },
+                            footer: countsFooter,
+                            isExpired: menuBarQuotaIsExpired(resetAt: quota.resetAt, now: now)
+                        )
+
+                        let groups = quota.visibleGroups
+                        if !groups.isEmpty {
+                            QuotaHairline(opacity: 0.05)
+                            let columns = Array(
+                                repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
+                                count: min(groups.count, 3)
+                            )
+                            LazyVGrid(
+                                columns: columns,
+                                alignment: .leading,
+                                spacing: 10
+                            ) {
+                                ForEach(groups) { group in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(group.displayName)
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 4)
+                                            if let pct = group.remainingPercent {
+                                                Text("\(pct)%")
+                                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                                    .foregroundStyle(group.isExclusive ? .secondary : brand)
+                                            }
+                                        }
+                                        Text("\(WorkBuddyQuotaSnapshot.formatCredits(group.remaining)) / \(WorkBuddyQuotaSnapshot.formatCredits(group.total))")
+                                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.025),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
+                                }
+                            }
+                        }
+                    } else if let q = fallbackQuota, let r = q.remaining, let t = q.total, t > 0 {
+                        let frac = menuBarQuotaFraction(remainingFraction: Double(r) / Double(t), resetAt: q.resetAt, now: now)
+                        QuotaTelemetryPanel(
+                            tool: .workbuddy,
+                            title: "WorkBuddy 积分",
+                            fraction: frac,
+                            primaryValue: quotaPercentText(frac),
+                            countdown: q.resetAt.map { quotaShortResetString($0) },
+                            footer: "\(max(0, r)) / \(t) 积分",
+                            isExpired: menuBarQuotaIsExpired(resetAt: q.resetAt, now: now)
+                        )
+                    } else {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("当前为保守手动刷新模式")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text(lastError ?? String(localized: "启动时不自动请求云端接口，点击刷新读取剩余总额与周期重置时间。"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(lastError != nil ? quotaWarningColor(colorScheme: colorScheme) : .secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer(minLength: 8)
+                            Button {
+                                refresh()
+                            } label: {
+                                Label("手动刷新", systemImage: "arrow.clockwise")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(brand)
+                            .controlSize(.small)
+                            .disabled(isRefreshing)
+                        }
+                    }
+
+                    if let summary, summary.hasData {
+                        QuotaHairline(opacity: 0.05)
+                        HStack(spacing: 14) {
+                            Label(
+                                "本地今日 \(Self.formatCredits(summary.todayCredits)) 积分",
+                                systemImage: "internaldrive"
+                            )
+                            Text("本月 \(Self.formatCredits(summary.monthCredits)) 积分")
+                            Text("今日 \(Self.formatTokens(summary.todayTokens))")
+                            Spacer(minLength: 0)
+                            Text("\(summary.sessionCount) 会话")
+                        }
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+            }
+        }
+    }
+
+    private func refresh() {
+        guard !isRefreshing, let service = appStore.syncService else { return }
+        localRefreshInFlight = true
+        Task {
+            defer { localRefreshInFlight = false }
+            await service.sync(tool: .workbuddy)
+        }
+    }
+
+    private static func formatTokens(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.2fM", Double(count) / 1_000_000)
+        } else if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000)
+        }
+        return "\(count)"
+    }
+
+    private static func formatCredits(_ value: Double) -> String {
+        WorkBuddyQuotaSnapshot.formatCredits(value)
     }
 }
 

@@ -116,7 +116,7 @@ struct WidgetPreviewSheet: View {
                     sectionHeader(title: "单工具深度小组件", subtitle: "长按小组件 → 编辑小组件，可自由切换任意工具")
 
                     Picker("工具", selection: $previewTool) {
-                        ForEach(Tool.allCases, id: \.self) { tool in
+                        ForEach(Tool.allCases.filter(\.supportsQuota), id: \.self) { tool in
                             Text(tool.shortDisplayName).tag(tool)
                         }
                     }

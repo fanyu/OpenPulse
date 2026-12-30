@@ -41,6 +41,11 @@ final class DataSyncService {
     private(set) var latestCopilotResetAt: Date?
     private(set) var latestCopilotPlan: String?
 
+    /// Latest local-only WorkBuddy usage summary (strictly parsed from local JSONL, zero network requests).
+    private(set) var latestWorkBuddySummary: WorkBuddyLocalUsageSummary?
+    /// Latest manually-refreshed WorkBuddy cloud billing quota snapshot (cached across restarts).
+    private(set) var latestWorkBuddyQuota: WorkBuddyQuotaSnapshot?
+
     // MARK: - MenuBarView compatibility helpers
 
     /// True when any user-visible (network / manual / scheduled) sync is running.
@@ -162,6 +167,7 @@ final class DataSyncService {
         .codex:        300,
         .antigravity:  180,
         .copilot:     3600,
+        .workbuddy:      0,
     ]
 
     /// Deterministic initial phase offsets (seconds) so tools never collide on
@@ -171,6 +177,7 @@ final class DataSyncService {
         .claudeCode:  25,
         .antigravity: 50,
         .copilot:     75,
+        .workbuddy:  100,
     ]
 
     /// Staggered startup launch offsets (seconds) to avoid simultaneous cold-start spikes.
@@ -179,6 +186,7 @@ final class DataSyncService {
         .claudeCode:  0.6,
         .antigravity: 1.2,
         .copilot:     1.8,
+        .workbuddy:   2.0,
     ]
 
     static let localFileWatchEnabledKey = "sync.localFileWatch.enabled"
@@ -198,6 +206,8 @@ final class DataSyncService {
         switch tool {
         case .copilot:
             [300, 900, 1800, 3600, 7200, 0]
+        case .workbuddy:
+            [1800, 3600, 7200, 0]
         case .claudeCode, .codex, .antigravity:
             [60, 180, 300, 600, 900, 1800, 3600, 0]
         }
@@ -294,6 +304,9 @@ final class DataSyncService {
         (.homeDirectory + "/.gemini/antigravity-cli",                                .antigravity),
         (.homeDirectory + "/.gemini/antigravity-acp",                                .antigravity),
         (.homeDirectory + "/.t3/userdata/providers/antigravity",                     .antigravity),
+        (.homeDirectory + "/.workbuddy/projects",                                    .workbuddy),
+        (.homeDirectory + "/.workbuddy-ai/projects",                                 .workbuddy),
+        (.homeDirectory + "/.codebuddy/projects",                                    .workbuddy),
     ]
     private static let antigravityFilteredRoots: [String] = [
         .homeDirectory + "/.t3/userdata/providers/antigravity",
@@ -328,6 +341,8 @@ final class DataSyncService {
     private let claudeParser: ClaudeCodeParser
     private let codexParser: CodexParser
     private let antigravityParser: AntigravityParser
+    private let workbuddyParser: WorkBuddyParser
+    private let workbuddyQuotaClient: WorkBuddyQuotaClient
     private let copilotClient = CopilotAPIClient()
     private let codexAccountService: CodexAccountService
     private let quotaSnapshotPublisher: QuotaSnapshotPublisher?
@@ -395,6 +410,8 @@ final class DataSyncService {
         claudeParser: ClaudeCodeParser = ClaudeCodeParser(),
         codexParser: CodexParser = CodexParser(),
         antigravityParser: AntigravityParser = AntigravityParser(),
+        workbuddyParser: WorkBuddyParser = WorkBuddyParser(),
+        workbuddyQuotaClient: WorkBuddyQuotaClient = WorkBuddyQuotaClient(),
         cacheDefaults: UserDefaults = .standard,
         postRefresh: (@MainActor (Tool?) async -> Void)? = nil,
         antigravityQuotaFetch: (@MainActor () async throws -> AGQuotaFetchResult)? = nil
@@ -405,6 +422,8 @@ final class DataSyncService {
         self.claudeParser = claudeParser
         self.codexParser = codexParser
         self.antigravityParser = antigravityParser
+        self.workbuddyParser = workbuddyParser
+        self.workbuddyQuotaClient = workbuddyQuotaClient
         self.quotaSnapshotPublisher = quotaSnapshotPublisher
         self.cacheDefaults = cacheDefaults
         self.postRefreshOverride = postRefresh
@@ -415,6 +434,7 @@ final class DataSyncService {
         self.latestAntigravityQuotaObservedAt = restoredAGAccounts?.compactMap(\.checkedAt).max()
         self.latestClaudeUsage = restoreCachedSnapshots ? Self.restoredClaudeUsageCache(defaults: cacheDefaults) : nil
         self.latestClaudeQuotaObservedAt = restoreCachedSnapshots ? cacheDefaults.object(forKey: "cached.claudeQuotaObservedAt") as? Date : nil
+        self.latestWorkBuddyQuota = restoreCachedSnapshots ? Self.restoredWorkBuddyQuotaCache(defaults: cacheDefaults) : nil
         let ctx = ModelContext(modelContainer)
         ctx.autosaveEnabled = false
         self.readContext = ctx
@@ -495,7 +515,7 @@ final class DataSyncService {
         lastTodayUsageRefreshAt = now
         let todayStart = Calendar.current.startOfDay(for: now)
         await withTaskGroup(of: Void.self) { group in
-            for tool in [Tool.claudeCode, .codex, .antigravity] {
+            for tool in [Tool.claudeCode, .codex, .antigravity, .workbuddy] {
                 group.addTask {
                     await self.refreshLocalFiles(for: tool, cutoffOverride: todayStart, advanceParseCursor: false)
                 }
@@ -508,7 +528,7 @@ final class DataSyncService {
         guard sourcesChanged, !Task.isCancelled, !sessionScanningActive else { return }
         lastParsedAt.removeAll()
         await withTaskGroup(of: Void.self) { group in
-            for tool in [Tool.claudeCode, .codex, .antigravity] {
+            for tool in [Tool.claudeCode, .codex, .antigravity, .workbuddy] {
                 group.addTask {
                     await self.refreshLocalFiles(for: tool, cutoffOverride: todayStart, advanceParseCursor: false)
                 }
@@ -537,7 +557,7 @@ final class DataSyncService {
             SessionSourceRegistry.shared.ensureDiscovered()
         }.value
         await withTaskGroup(of: Void.self) { group in
-            for tool in [Tool.claudeCode, .codex, .antigravity] {
+            for tool in [Tool.claudeCode, .codex, .antigravity, .workbuddy] {
                 group.addTask {
                     await self.refreshLocalFiles(for: tool)
                 }
@@ -553,7 +573,7 @@ final class DataSyncService {
             restartFSEventWatching()
         }
         await withTaskGroup(of: Void.self) { group in
-            for tool in [Tool.claudeCode, .codex, .antigravity] {
+            for tool in [Tool.claudeCode, .codex, .antigravity, .workbuddy] {
                 group.addTask {
                     await self.refreshLocalFiles(for: tool)
                 }
@@ -588,12 +608,19 @@ final class DataSyncService {
         await withTaskGroup(of: Void.self) { group in
             for tool in Tool.allCases {
                 let offset = Self.launchStaggerOffset[tool] ?? 0
+                let skipRemoteOnLaunch = tool == .workbuddy && currentPollInterval(for: .workbuddy) <= 0
                 group.addTask {
                     if offset > 0 {
                         try? await Task.sleep(for: .milliseconds(Int(offset * 1000)))
                     }
                     guard !Task.isCancelled else { return }
-                    await self.refreshTool(tool)
+                    // Conservative safety: when WorkBuddy is manual-only (default), never hit its
+                    // remote billing endpoint on cold start — only load local JSONL summary.
+                    if skipRemoteOnLaunch {
+                        await self.refreshLocalFiles(for: .workbuddy)
+                    } else {
+                        await self.refreshTool(tool)
+                    }
                 }
             }
         }
@@ -675,6 +702,8 @@ final class DataSyncService {
             return // Local tasks and quota have independent save boundaries.
         case .copilot:
             try await refreshCopilot(context: context)
+        case .workbuddy:
+            try await refreshWorkBuddy(context: context)
         }
 
         try saveUsageContext(context)
@@ -719,12 +748,14 @@ final class DataSyncService {
         latestCopilotSnapshots = nil
         latestCopilotResetAt = nil
         latestCopilotPlan = nil
+        latestWorkBuddySummary = nil
+        latestWorkBuddyQuota = nil
         readContext = makeWriteContext()
         for tool in Tool.allCases {
             states[tool].reset()
             failureGates[tool]?.reset()
         }
-        for key in ["cached.claudeUsageData", "cached.claudeQuotaObservedAt", "cached.antigravityAccountsData", "cached.codexLimitsData"] {
+        for key in ["cached.claudeUsageData", "cached.claudeQuotaObservedAt", "cached.antigravityAccountsData", "cached.codexLimitsData", "cached.workbuddyQuotaData"] {
             cacheDefaults.removeObject(forKey: key)
         }
         dataRevision &+= 1
@@ -1032,6 +1063,38 @@ final class DataSyncService {
         }
     }
 
+    // MARK: - WorkBuddy (local JSONL + conservative manual read-only billing quota)
+
+    private func refreshWorkBuddy(context: ModelContext) async throws {
+        // 1. Local JSONL sessions / summary (0 network)
+        if sessionScanningActive {
+            let since = incrementalCutoff(for: .workbuddy)
+            let (sessions, summary) = try await Task.detached(priority: .utility) {
+                try await self.workbuddyParser.parseSessionsAndSummary(since: since)
+            }.value
+            try await upsertSessions(sessions, context: context)
+            try mergeDailyStats([], sessions: sessions, tool: .workbuddy, context: context)
+                .forEach { upsertDailyStats($0, context: context) }
+            latestWorkBuddySummary = summary
+        } else {
+            let summary = await Task.detached(priority: .utility) {
+                await self.workbuddyParser.parseLocalSummary()
+            }.value
+            latestWorkBuddySummary = summary
+        }
+
+        // 2. Conservative read-only billing quota (strictly read-only auth, never refreshes tokens)
+        do {
+            let snapshot = try await workbuddyQuotaClient.fetchQuota()
+            latestWorkBuddyQuota = snapshot
+            Self.persistWorkBuddyQuotaCache(snapshot, defaults: cacheDefaults)
+            upsertQuota(snapshot.toToolQuota(), context: context)
+        } catch {
+            AppLogger.shared.warning("[workbuddy] quota failed: \(error.localizedDescription)")
+            throw error
+        }
+    }
+
     // MARK: - FSEvents (local-files-only, no API calls)
 
     /// Called by FSEvents when local files change. Runs only the parsers for the affected
@@ -1164,6 +1227,14 @@ final class DataSyncService {
                     .forEach { upsertDailyStats($0, context: context) }
             case .copilot:
                 break   // no local files
+            case .workbuddy:
+                let (sessions, summary) = try await Task.detached(priority: .utility) {
+                    try await self.workbuddyParser.parseSessionsAndSummary(since: since)
+                }.value
+                try await upsertSessions(sessions, context: context)
+                try mergeDailyStats([], sessions: sessions, tool: .workbuddy, context: context)
+                    .forEach { upsertDailyStats($0, context: context) }
+                latestWorkBuddySummary = summary
             }
             try Task.checkCancellation()
             try saveUsageContext(context)
@@ -1593,6 +1664,17 @@ final class DataSyncService {
             defaults.set(data, forKey: "cached.antigravityAccountsData")
         }
     }
+
+    static func restoredWorkBuddyQuotaCache(defaults: UserDefaults = .standard) -> WorkBuddyQuotaSnapshot? {
+        guard let data = defaults.data(forKey: "cached.workbuddyQuotaData") else { return nil }
+        return try? JSONDecoder().decode(WorkBuddyQuotaSnapshot.self, from: data)
+    }
+
+    private static func persistWorkBuddyQuotaCache(_ snapshot: WorkBuddyQuotaSnapshot, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(snapshot) {
+            defaults.set(data, forKey: "cached.workbuddyQuotaData")
+        }
+    }
     private func restoredCodexLimitsCache() -> CodexRateLimits? {
         guard let data = cacheDefaults.data(forKey: "cached.codexLimitsData") else { return nil }
         return try? JSONDecoder().decode(CodexRateLimits.self, from: data)
@@ -1792,6 +1874,7 @@ final class DataSyncService {
         let snapshotCodexAccounts = deskSnapshotCodexAccounts()
         let snapshotClaudeUsage = latestClaudeUsage ?? Self.restoredClaudeUsageCache(defaults: cacheDefaults)
         let snapshotAGAccounts = latestAntigravityAccounts ?? Self.restoredAntigravityAccountsCache(defaults: cacheDefaults)
+        let snapshotWorkBuddyQuota = latestWorkBuddyQuota ?? Self.restoredWorkBuddyQuotaCache(defaults: cacheDefaults)
 
         let defaults = UserDefaults.standard
         let input = QuotaSnapshotBuilder.Input(
@@ -1810,6 +1893,7 @@ final class DataSyncService {
             copilotSnapshots: latestCopilotSnapshots,
             copilotResetAt: latestCopilotResetAt,
             copilotPlan: latestCopilotPlan,
+            workbuddyQuota: snapshotWorkBuddyQuota,
             fallbackQuotas: fallbackQuotas
         )
         await quotaSnapshotPublisher.publishIfNeeded(input: input)

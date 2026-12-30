@@ -187,6 +187,12 @@ private struct MenuBarContentView: View {
                         .padding(.bottom, 12)
                 }
             }
+        case .workbuddy:
+            WorkBuddyQuotaCard(
+                quota: appStore.syncService?.latestWorkBuddyQuota,
+                summary: appStore.syncService?.latestWorkBuddySummary,
+                fallbackQuota: quotas.first(where: { $0.tool == .workbuddy })
+            )
         }
     }
 
@@ -1842,6 +1848,143 @@ struct CopilotQuotaCard: View {
             footer: isInf ? countsText : (menuBarQuotaRefreshFooter(resetAt: resetAt, now: now) ?? countsText),
             isExpired: !isInf && menuBarQuotaIsExpired(resetAt: resetAt, now: now)
         )
+    }
+}
+
+private struct WorkBuddyQuotaCard: View {
+    @Environment(AppStore.self) private var appStore
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.menuBarQuotaNow) private var now
+    @State private var isRefreshingLocal = false
+    let quota: WorkBuddyQuotaSnapshot?
+    let summary: WorkBuddyLocalUsageSummary?
+    let fallbackQuota: QuotaRecord?
+
+    private var isRefreshing: Bool {
+        isRefreshingLocal || (appStore.syncService?.states[.workbuddy].isRefreshing ?? false)
+    }
+
+    var body: some View {
+        let accent = menuBarToolAccentColor(for: .workbuddy, colorScheme: colorScheme)
+        MenuBarToolShell(tool: .workbuddy) {
+            MenuBarToolIdentity(
+                tool: .workbuddy,
+                subtitle: quota?.planDisplayName ?? String(localized: "手动刷新")
+            ) {
+                HStack(spacing: 4) {
+                    Button {
+                        refresh()
+                    } label: {
+                        Group {
+                            if isRefreshing {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.65)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(isRefreshing)
+                    .help("手动刷新 WorkBuddy 额度")
+
+                    ConfigShortcutButton(tool: .workbuddy)
+                }
+            }
+        } content: {
+            VStack(spacing: 0) {
+                MenuBarHairline(opacity: 0.06)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let quota {
+                        let remainText = WorkBuddyQuotaSnapshot.formatCredits(quota.generalRemainingCredits)
+                        let totalText = WorkBuddyQuotaSnapshot.formatCredits(quota.generalTotalCredits)
+                        let counts = String(localized: "\(remainText)/\(totalText) 积分")
+                        MenuBarQuotaPanel(
+                            tool: .workbuddy,
+                            title: "通用积分",
+                            fraction: quota.remainingFraction,
+                            primaryValue: menuBarQuotaPercentText(quota.remainingFraction),
+                            countdown: quota.resetAt.map { menuBarShortResetString(for: $0) },
+                            footer: "\(counts) · \(resetDateString(for: quota.fetchedAt))",
+                            isExpired: menuBarQuotaIsExpired(resetAt: quota.resetAt, now: now)
+                        )
+
+                        let groups = quota.visibleGroups
+                        if groups.count > 1 {
+                            HStack(spacing: 8) {
+                                ForEach(groups.prefix(3)) { group in
+                                    HStack(spacing: 4) {
+                                        Text(group.displayName)
+                                            .foregroundStyle(.secondary)
+                                        Text("\(WorkBuddyQuotaSnapshot.formatCredits(group.remaining))/\(WorkBuddyQuotaSnapshot.formatCredits(group.total))")
+                                            .fontWeight(.medium)
+                                            .monospacedDigit()
+                                    }
+                                    .font(.system(size: 10))
+                                    .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    } else if let q = fallbackQuota, let r = q.remaining, let t = q.total, t > 0 {
+                        let frac = menuBarQuotaFraction(remainingFraction: Double(r) / Double(t), resetAt: q.resetAt, now: now)
+                        MenuBarQuotaPanel(
+                            tool: .workbuddy,
+                            title: "WorkBuddy 积分",
+                            fraction: frac,
+                            primaryValue: menuBarQuotaPercentText(frac),
+                            countdown: q.resetAt.map { menuBarShortResetString(for: $0) },
+                            footer: "\(max(0, r))/\(t) 积分",
+                            isExpired: menuBarQuotaIsExpired(resetAt: q.resetAt, now: now)
+                        )
+                    } else {
+                        HStack(spacing: 8) {
+                            Text(appStore.syncService?.states[.workbuddy].lastError ?? String(localized: "保守模式：点击手动拉取总额与余量"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Button("刷新") {
+                                refresh()
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(accent)
+                            .controlSize(.mini)
+                            .disabled(isRefreshing)
+                        }
+                    }
+
+                    if let summary, summary.hasData {
+                        HStack(spacing: 10) {
+                            Text("今日 \(WorkBuddyQuotaSnapshot.formatCredits(summary.todayCredits)) 积分")
+                            Text("本月 \(WorkBuddyQuotaSnapshot.formatCredits(summary.monthCredits)) 积分")
+                            Spacer(minLength: 0)
+                            Text("\(summary.sessionCount) 会话")
+                        }
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, MenuBarGrid.horizontalInset)
+                .padding(.top, 9)
+                .padding(.bottom, 11)
+            }
+        }
+    }
+
+    private func refresh() {
+        guard !isRefreshing, let service = appStore.syncService else { return }
+        isRefreshingLocal = true
+        Task {
+            defer { isRefreshingLocal = false }
+            await service.sync(tool: .workbuddy)
+        }
     }
 }
 

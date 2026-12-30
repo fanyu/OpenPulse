@@ -6,6 +6,7 @@ enum Tool: String, Codable, CaseIterable, Sendable {
     case claudeCode = "claude"
     case copilot = "copilot"
     case antigravity = "antigravity"
+    case workbuddy = "workbuddy"
 
     var displayName: String {
         switch self {
@@ -13,6 +14,7 @@ enum Tool: String, Codable, CaseIterable, Sendable {
         case .codex: "Codex CLI"
         case .copilot: "GitHub Copilot"
         case .antigravity: "Antigravity"
+        case .workbuddy: "WorkBuddy"
         }
     }
 
@@ -23,6 +25,7 @@ enum Tool: String, Codable, CaseIterable, Sendable {
         case .codex: "terminal.fill"
         case .copilot: "airplane.circle.fill"
         case .antigravity: "atom"
+        case .workbuddy: "sparkles.rectangle.stack.fill"
         }
     }
 
@@ -33,6 +36,7 @@ enum Tool: String, Codable, CaseIterable, Sendable {
         case .codex: "CodexLogo"
         case .copilot: "CopilotLogo"
         case .antigravity: "AntigravityLogo"
+        case .workbuddy: "WorkBuddyLogo"
         }
     }
 
@@ -42,6 +46,7 @@ enum Tool: String, Codable, CaseIterable, Sendable {
         case .codex: "CodexGreen"
         case .copilot: "CopilotBlue"
         case .antigravity: "AntigravityPurple"
+        case .workbuddy: "WorkBuddyTeal"
         }
     }
 
@@ -52,6 +57,7 @@ enum Tool: String, Codable, CaseIterable, Sendable {
         case .codex: "codex-menubar"
         case .copilot: "copilot-menubar"
         case .antigravity: "antigravity-menubar"
+        case .workbuddy: "workbuddy-menubar"
         }
     }
 
@@ -61,12 +67,17 @@ enum Tool: String, Codable, CaseIterable, Sendable {
     }
 
     /// Tools whose quota is backed by a real data source and can be shown
-    /// directly in the macOS menu bar.
+    /// directly in the macOS menu bar and quota views.
     var supportsMenuBarFiveHourDisplay: Bool {
         switch self {
-        case .claudeCode, .codex, .antigravity, .copilot:
+        case .claudeCode, .codex, .antigravity, .copilot, .workbuddy:
             true
         }
+    }
+
+    /// Tools that provide remote or cached quota telemetry (false for local-usage-only tools).
+    var supportsQuota: Bool {
+        supportsMenuBarFiveHourDisplay
     }
 
     /// 默认排列顺序（逗号分隔的 rawValue），用于 menubar.toolOrder AppStorage 初始值

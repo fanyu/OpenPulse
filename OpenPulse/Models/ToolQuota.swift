@@ -42,5 +42,6 @@ enum QuotaUnit: String, Sendable {
     case tokens
     case messages
     case requests
+    case credits
     case flowActions = "flow actions"
 }

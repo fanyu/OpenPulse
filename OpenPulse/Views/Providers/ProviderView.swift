@@ -33,6 +33,11 @@ struct ToolConfigFileEntry: Identifiable, Hashable, Sendable {
             [
                 ToolConfigFileEntry(id: "copilot-config", tool: .copilot, displayName: "config.json", url: home.appending(path: ".config/github-copilot/config.json")),
             ]
+        case .workbuddy:
+            [
+                ToolConfigFileEntry(id: "workbuddy-models", tool: .workbuddy, displayName: "models.json", url: home.appending(path: ".workbuddy/models.json")),
+                ToolConfigFileEntry(id: "codebuddy-user-state", tool: .workbuddy, displayName: "user-state.json", url: home.appending(path: ".codebuddy/user-state.json")),
+            ]
         }
     }
 }
@@ -99,10 +104,10 @@ struct ProviderView: View {
                     .animation(.smooth(duration: 0.25), value: isSyncing)
                 }
 
-                // Responsive 4-Provider Visual Selector Strip (4 cols wide, 2x2 narrow)
+                // Responsive Provider Visual Selector Strip
                 let selectorColumns = Array(
                     repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
-                    count: isWide ? 4 : 2
+                    count: isWide ? min(orderedProviders.count, 5) : 2
                 )
                 LazyVGrid(columns: selectorColumns, spacing: 12) {
                     ForEach(orderedProviders) { provider in
@@ -135,6 +140,8 @@ struct ProviderView: View {
                         CopilotProviderContent()
                     case .antigravity:
                         AntigravityProviderContent(appStore: appStore)
+                    case .workbuddy:
+                        WorkBuddyProviderContent()
                     }
 
                     ToolConfigFilesCard(tool: selectedProvider.tool)
@@ -173,6 +180,9 @@ struct ProviderView: View {
             appStore.syncService?.latestCopilotSnapshots != nil
         case .antigravity:
             !(appStore.syncService?.latestAntigravityAccounts?.isEmpty ?? true)
+        case .workbuddy:
+            appStore.syncService?.latestWorkBuddyQuota != nil
+                || appStore.syncService?.latestWorkBuddySummary?.hasData == true
         }
     }
 
@@ -221,7 +231,30 @@ struct ProviderView: View {
                 return String(localized: "剩余 \(pct)%")
             }
             return String(localized: "待配置 Token")
+        case .workbuddy:
+            if let quota = appStore.syncService?.latestWorkBuddyQuota {
+                let plan = quota.planDisplayName
+                if let plan, let pct = quota.remainingPercent {
+                    return "\(plan) · \(pct)%"
+                } else if let pct = quota.remainingPercent {
+                    return String(localized: "剩余 \(pct)%")
+                }
+            }
+            if let summary = appStore.syncService?.latestWorkBuddySummary, summary.hasData {
+                if summary.totalCredits > 0 {
+                    return String(localized: "\(summary.sessionCount) 会话 · \(Self.formatCredits(summary.totalCredits)) 积分")
+                }
+                return String(localized: "本地 \(summary.sessionCount) 会话")
+            }
+            return String(localized: "仅手动刷新")
         }
+    }
+
+    private static func formatCredits(_ value: Double) -> String {
+        if value >= 100 || abs(value.rounded() - value) < 0.01 {
+            return String(format: "%.0f", value)
+        }
+        return String(format: "%.2f", value)
     }
 
     private func accountCountLabel(_ count: Int) -> String {
@@ -344,6 +377,8 @@ private struct ProviderHeroCard: View {
             "管理 Google OAuth 与本地代理账号，控制菜单栏展示范围。"
         case .copilot:
             "通过 GitHub OAuth Token 同步 Copilot 高级交互额度与订阅计划。"
+        case .workbuddy:
+            "默认仅手动点击刷新云端积分总额与余量（绝不刷新或改写本地登录态），同时只读统计本地会话消耗。"
         }
     }
 
@@ -498,5 +533,224 @@ private struct ToolConfigFilesCard: View {
                 NSWorkspace.shared.open(parent)
             }
         }
+    }
+}
+
+// MARK: - WorkBuddy Conservative Manual-Refresh Provider Content
+
+private struct WorkBuddyProviderContent: View {
+    @Environment(AppStore.self) private var appStore
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isRefreshingLocal = false
+
+    private var quota: WorkBuddyQuotaSnapshot? {
+        appStore.syncService?.latestWorkBuddyQuota
+    }
+
+    private var summary: WorkBuddyLocalUsageSummary? {
+        appStore.syncService?.latestWorkBuddySummary
+    }
+
+    private var isRefreshing: Bool {
+        isRefreshingLocal || (appStore.syncService?.states[.workbuddy].isRefreshing ?? false)
+    }
+
+    var body: some View {
+        let brand = Tool.workbuddy.brandAccentColor(for: colorScheme)
+        SettingsCard(
+            title: "保守模式额度与本地用量",
+            subtitle: "默认关闭后台轮询，仅在你手动点击刷新时向官方计费接口发只读请求；绝不刷新或改写本地 Token。"
+        ) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .center, spacing: 12) {
+                    if let quota {
+                        statTile(
+                            label: "通用积分余量",
+                            value: "\(WorkBuddyQuotaSnapshot.formatCredits(quota.generalRemainingCredits)) / \(WorkBuddyQuotaSnapshot.formatCredits(quota.generalTotalCredits))",
+                            badge: quota.remainingPercent.map { "\($0)%" },
+                            accent: brand
+                        )
+
+                        statTile(
+                            label: "周期重置",
+                            value: quota.resetAt.map { compactResetString(for: $0) } ?? "—",
+                            badge: nil,
+                            accent: brand
+                        )
+                    } else {
+                        statTile(
+                            label: "刷新策略",
+                            value: String(localized: "仅手动刷新"),
+                            badge: String(localized: "只读登录态"),
+                            accent: brand
+                        )
+                    }
+
+                    if let summary, summary.hasData {
+                        statTile(
+                            label: "本地今日用量",
+                            value: "\(formatTokenCount(summary.todayTokens)) · \(formatCredits(summary.todayCredits))",
+                            badge: String(localized: "\(summary.sessionCount) 会话"),
+                            accent: .secondary
+                        )
+                    } else {
+                        statTile(
+                            label: "本地今日用量",
+                            value: String(localized: "暂无记录"),
+                            badge: nil,
+                            accent: .secondary
+                        )
+                    }
+
+                    Button {
+                        refreshQuota()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isRefreshing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            Text("刷新额度")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isRefreshing)
+                }
+
+                if let quota {
+                    let groups = quota.visibleGroups
+                    if !groups.isEmpty {
+                        Divider().opacity(0.45)
+                        let columns = Array(
+                            repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
+                            count: min(groups.count, 3)
+                        )
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                            ForEach(groups) { group in
+                                creditGroupMeter(group: group, brand: brand)
+                            }
+                        }
+                    }
+                } else if let error = appStore.syncService?.states[.workbuddy].lastError {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("尚未拉取云端余额。点击右侧「刷新额度」读取当前剩余积分、总额度与周期重置时间。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 12) {
+                    Label("仅手动刷新", systemImage: "hand.tap")
+                    Label("绝不刷新 Token", systemImage: "lock.shield")
+                    if let quota {
+                        Spacer(minLength: 8)
+                        Text("上次刷新 \(resetDateString(for: quota.fetchedAt))")
+                            .monospacedDigit()
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func statTile(label: LocalizedStringKey, value: String, badge: String?, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(value)
+                    .font(.system(size: 13, weight: .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(accent.opacity(colorScheme == .dark ? 0.18 : 0.11), in: Capsule())
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.025),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
+        }
+    }
+
+    private func creditGroupMeter(group: WorkBuddyCreditGroup, brand: Color) -> some View {
+        let fraction = group.remainingFraction ?? 0
+        let tint: Color = {
+            if group.isExclusive { return .secondary }
+            if fraction < 0.15 { return .red }
+            if fraction < 0.40 { return .orange }
+            return brand
+        }()
+        let counts = "\(WorkBuddyQuotaSnapshot.formatCredits(group.remaining)) / \(WorkBuddyQuotaSnapshot.formatCredits(group.total))"
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text(group.displayName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(counts)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if let pct = group.remainingPercent {
+                    Text("\(pct)%")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(tint)
+                        .lineLimit(1)
+                }
+            }
+            QuotaProgressBar(fraction: fraction, color: tint, height: 5)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func compactResetString(for date: Date) -> String {
+        date.formatted(.dateTime.month(.abbreviated).day().hour(.twoDigits(amPM: .abbreviated)).minute(.twoDigits))
+    }
+
+    private func refreshQuota() {
+        guard !isRefreshing, let service = appStore.syncService else { return }
+        isRefreshingLocal = true
+        Task {
+            defer { isRefreshingLocal = false }
+            await service.sync(tool: .workbuddy)
+        }
+    }
+
+    private func formatTokenCount(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.2fM", Double(count) / 1_000_000)
+        } else if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000)
+        }
+        return "\(count)"
+    }
+
+    private func formatCredits(_ value: Double) -> String {
+        WorkBuddyQuotaSnapshot.formatCredits(value)
     }
 }

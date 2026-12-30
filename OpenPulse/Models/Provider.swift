@@ -7,6 +7,7 @@ enum Provider: String, CaseIterable, Identifiable {
     case claudeCode  = "claude"
     case copilot     = "copilot"
     case antigravity = "antigravity"
+    case workbuddy   = "workbuddy"
 
     var id: String { rawValue }
 
@@ -30,6 +31,7 @@ enum Provider: String, CaseIterable, Identifiable {
         case .codex:        .localFile
         case .copilot:      .oauthToken
         case .antigravity:  .localFile
+        case .workbuddy:    .localFile
         }
     }
 
@@ -40,6 +42,7 @@ enum Provider: String, CaseIterable, Identifiable {
         case .codex:        "~/.codex/state_5.sqlite"
         case .antigravity:  "~/.cli-proxy-api/antigravity-*.json"
         case .copilot:      "~/.cli-proxy-api/github-copilot-*.json"
+        case .workbuddy:    "~/.workbuddy/projects/ · ~/.codebuddy/projects/"
         }
     }
 

@@ -168,6 +168,9 @@ struct QuotaProviderCardView: View {
 
         case .copilot:
             rowsList(card.aggregateRows, showRowTitle: false)
+
+        case .workbuddy:
+            rowsList(card.aggregateRows, showRowTitle: card.aggregateRows.count > 1)
         }
     }
 

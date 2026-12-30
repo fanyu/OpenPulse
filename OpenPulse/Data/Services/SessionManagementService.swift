@@ -39,6 +39,7 @@ struct SessionManagementPaths: Sendable {
     let geminiDir: URL?
     let t3AntigravityProvidersDir: URL?
     let piAgentSessionRoots: [URL]
+    let workbuddyProjectDirs: [URL]
 
     init(
         claudeProjectsDir: URL,
@@ -51,7 +52,8 @@ struct SessionManagementPaths: Sendable {
         additionalClaudeProjectDirs: [URL] = [],
         additionalAntigravityBrainDirs: [URL] = [],
         claudeDesktopSessionsDir: URL? = nil,
-        piAgentSessionRoots: [URL] = []
+        piAgentSessionRoots: [URL] = [],
+        workbuddyProjectDirs: [URL] = []
     ) {
         self.claudeProjectsDir = claudeProjectsDir
         self.configClaudeProjectsDir = configClaudeProjectsDir
@@ -64,6 +66,7 @@ struct SessionManagementPaths: Sendable {
         self.geminiDir = geminiDir
         self.t3AntigravityProvidersDir = t3AntigravityProvidersDir
         self.piAgentSessionRoots = piAgentSessionRoots
+        self.workbuddyProjectDirs = workbuddyProjectDirs
     }
 
     static var standard: SessionManagementPaths {
@@ -72,6 +75,7 @@ struct SessionManagementPaths: Sendable {
         let codexDirs = registry.enabledURLs(for: .codexHome)
         let agDirs = registry.enabledURLs(for: .antigravityBrain)
         let piDirs = registry.enabledURLs(for: .piAgentSessions)
+        let wbDirs = registry.enabledURLs(for: .workbuddyProjects)
 
         return SessionManagementPaths(
             claudeProjectsDir: .homeDirectory.appending(path: ".claude/projects"),
@@ -85,8 +89,13 @@ struct SessionManagementPaths: Sendable {
             additionalAntigravityBrainDirs: agDirs,
             claudeDesktopSessionsDir: .homeDirectory
                 .appending(path: "Library/Application Support/Claude/claude-code-sessions"),
-            piAgentSessionRoots: piDirs.isEmpty ? PiAgentSessionScanner.defaultSessionRoots : piDirs
+            piAgentSessionRoots: piDirs.isEmpty ? PiAgentSessionScanner.defaultSessionRoots : piDirs,
+            workbuddyProjectDirs: wbDirs.isEmpty ? WorkBuddyParser.defaultProjectRoots : wbDirs
         )
+    }
+
+    var allWorkBuddyProjectDirs: [URL] {
+        Self.deduplicate(WorkBuddyParser.defaultProjectRoots + workbuddyProjectDirs)
     }
 
     var allClaudeProjectDirs: [URL] {
@@ -120,33 +129,37 @@ enum SessionSourceFormat: String, Codable, CaseIterable, Identifiable, Sendable 
     case codexHome
     case antigravityBrain
     case piAgentSessions
+    case workbuddyProjects
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .claudeProjects:   String(localized: "Claude JSONL")
-        case .codexHome:        String(localized: "Codex 会话目录")
-        case .antigravityBrain: String(localized: "Antigravity Brain")
-        case .piAgentSessions:  String(localized: "Pi / OMP JSONL")
+        case .claudeProjects:    String(localized: "Claude JSONL")
+        case .codexHome:         String(localized: "Codex 会话目录")
+        case .antigravityBrain:  String(localized: "Antigravity Brain")
+        case .piAgentSessions:   String(localized: "Pi / OMP JSONL")
+        case .workbuddyProjects: String(localized: "WorkBuddy / CodeBuddy JSONL")
         }
     }
 
     var systemImage: String {
         switch self {
-        case .claudeProjects:   "doc.plaintext"
-        case .codexHome:        "cylinder.split.1x2"
-        case .antigravityBrain: "brain.head.profile"
-        case .piAgentSessions:  "square.stack.3d.up"
+        case .claudeProjects:    "doc.plaintext"
+        case .codexHome:         "cylinder.split.1x2"
+        case .antigravityBrain:  "brain.head.profile"
+        case .piAgentSessions:   "square.stack.3d.up"
+        case .workbuddyProjects: "sparkles.rectangle.stack"
         }
     }
 
     var associatedTools: [Tool] {
         switch self {
-        case .claudeProjects:   [.claudeCode]
-        case .codexHome:        [.codex]
-        case .antigravityBrain: [.antigravity]
-        case .piAgentSessions:  [.antigravity, .claudeCode, .codex]
+        case .claudeProjects:    [.claudeCode]
+        case .codexHome:         [.codex]
+        case .antigravityBrain:  [.antigravity]
+        case .piAgentSessions:   [.antigravity, .claudeCode, .codex]
+        case .workbuddyProjects: [.workbuddy]
         }
     }
 }
@@ -249,6 +262,15 @@ enum SessionSourceDiscovery {
                 }
             }
         }
+        for key in ["WORKBUDDY_CONFIG_DIR", "CODEBUDDY_CONFIG_DIR"] {
+            if let raw = environment[key], !raw.isEmpty {
+                let url = URL(fileURLWithPath: raw)
+                register(url.appending(path: "projects"), format: .workbuddyProjects, origin: .environment)
+                if url.lastPathComponent == "projects" {
+                    register(url, format: .workbuddyProjects, origin: .environment)
+                }
+            }
+        }
 
         // 2. Standard canonical engine roots
         register(homeDirectory.appending(path: ".claude/projects"), format: .claudeProjects, origin: .standard)
@@ -266,6 +288,9 @@ enum SessionSourceDiscovery {
         }
         register(homeDirectory.appending(path: ".omp/agent/sessions"), format: .piAgentSessions, origin: .standard)
         register(homeDirectory.appending(path: ".pi/agent/sessions"), format: .piAgentSessions, origin: .standard)
+        register(homeDirectory.appending(path: ".workbuddy/projects"), format: .workbuddyProjects, origin: .standard)
+        register(homeDirectory.appending(path: ".workbuddy-ai/projects"), format: .workbuddyProjects, origin: .standard)
+        register(homeDirectory.appending(path: ".codebuddy/projects"), format: .workbuddyProjects, origin: .standard)
 
         // 3. Shallow structural auto-discovery (host-agnostic: finds T3, Orca, Rex, or future isolated homes automatically)
         let probeRoots: [(url: URL, hiddenOnly: Bool, maxDepth: Int)] = [
@@ -413,24 +438,70 @@ enum SessionSourceDiscovery {
             return .piAgentSessions
         }
 
-        // 4. Claude projects: directory named "projects" with Claude-style JSONL sessions
+        // 4. WorkBuddy / CodeBuddy projects: directory named "projects" with WorkBuddy JSONL sessions
+        if nameLower == "projects",
+           containsWorkBuddyProjectJSONL(in: dir) {
+            return .workbuddyProjects
+        }
+
+        // 5. Claude projects: directory named "projects" with Claude-style JSONL sessions
         if nameLower == "projects",
            containsClaudeProjectJSONL(in: dir) {
             return .claudeProjects
         }
 
-        // 5. Fallback for user-selected custom directories with non-standard names
+        // 6. Fallback for user-selected custom directories with non-standard names
         if containsPiSessionJSONL(in: dir) {
             return .piAgentSessions
         }
         if containsAntigravityBrainConversation(in: dir) {
             return .antigravityBrain
         }
+        if containsWorkBuddyProjectJSONL(in: dir) {
+            return .workbuddyProjects
+        }
         if containsClaudeProjectJSONL(in: dir) {
             return .claudeProjects
         }
 
         return nil
+    }
+
+    private static func containsWorkBuddyProjectJSONL(in dir: URL) -> Bool {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey]) else {
+            return false
+        }
+        for entry in entries.prefix(12) {
+            if entry.pathExtension.lowercased() == "jsonl", isWorkBuddyJSONL(entry) {
+                return true
+            }
+            if isRealDirectory(entry),
+               let nested = try? fm.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil) {
+                for file in nested.prefix(6) where file.pathExtension.lowercased() == "jsonl" {
+                    if isWorkBuddyJSONL(file) { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func isWorkBuddyJSONL(_ url: URL) -> Bool {
+        var matched = false
+        JSONLReader.forEachLine(of: url, until: { line, idx in
+            if idx >= 8 { return true }
+            if let text = String(data: line, encoding: .utf8),
+               (text.contains("\"providerData\"")
+                || text.contains("\"type\":\"session-meta\"")
+                || text.contains("\"type\": \"session-meta\"")
+                || text.contains("\"type\":\"ai-title\"")
+                || text.contains("\"type\":\"function_call\"")) {
+                matched = true
+                return true
+            }
+            return false
+        })
+        return matched
     }
 
     private static func containsAntigravityBrainConversation(in dir: URL) -> Bool {
@@ -533,10 +604,11 @@ enum SessionSourceDiscovery {
 
     private static func formatSortIndex(_ format: SessionSourceFormat) -> Int {
         switch format {
-        case .claudeProjects:   0
-        case .codexHome:        1
-        case .antigravityBrain: 2
-        case .piAgentSessions:  3
+        case .claudeProjects:    0
+        case .codexHome:         1
+        case .antigravityBrain:  2
+        case .piAgentSessions:   3
+        case .workbuddyProjects: 4
         }
     }
 
@@ -708,7 +780,7 @@ final class SessionSourceRegistry: Sendable {
             case .codexHome:
                 let sessions = entry.url.appending(path: "sessions").standardizedFileURL.path
                 watchPath = fm.fileExists(atPath: sessions) ? sessions : entry.path
-            case .claudeProjects, .piAgentSessions:
+            case .claudeProjects, .piAgentSessions, .workbuddyProjects:
                 watchPath = entry.path
             }
             if fm.fileExists(atPath: watchPath), seen.insert(watchPath).inserted {
@@ -1174,7 +1246,7 @@ enum SessionManagementService {
                 return "cd '\(escaped)' && codex resume \(idString)"
             }
             return "codex resume \(idString)"
-        case .antigravity, .copilot:
+        case .antigravity, .copilot, .workbuddy:
             return nil
         }
     }
@@ -1207,6 +1279,8 @@ enum SessionManagementService {
             return PiAgentSessionScanner.locateSessionURLs(sessionID: sessionID, roots: paths.piAgentSessionRoots).first
         case .copilot:
             return PiAgentSessionScanner.locateSessionURLs(sessionID: sessionID, roots: paths.piAgentSessionRoots).first
+        case .workbuddy:
+            return locateWorkBuddySourceURLs(sessionID: sessionID, paths: paths).first
         }
     }
 
@@ -1298,6 +1372,22 @@ enum SessionManagementService {
                                 }
                             }
                         }
+
+                    case .workbuddy:
+                        let urls = locateWorkBuddySourceURLs(sessionID: target.id, paths: paths)
+                        if urls.isEmpty {
+                            idsToHide.append(target.id)
+                        } else {
+                            for url in deduplicatedURLs(urls) {
+                                do {
+                                    try trashItem(url)
+                                    trashedURLs.append(url)
+                                } catch {
+                                    warnings.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                                    idsToHide.append(target.id)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1351,6 +1441,38 @@ enum SessionManagementService {
     private static func deduplicatedURLs(_ urls: [URL]) -> [URL] {
         var seen = Set<String>()
         return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+
+    private static func locateWorkBuddySourceURLs(sessionID: UUID, paths: SessionManagementPaths) -> [URL] {
+        let fm = FileManager.default
+        let searchRoots = paths.allWorkBuddyProjectDirs.filter {
+            fm.fileExists(atPath: $0.path)
+        }
+        var found: [URL] = []
+        for root in searchRoots {
+            guard let projectDirs = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey]
+            ) else { continue }
+            for projectDir in projectDirs {
+                guard (try? projectDir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                      let entries = try? fm.contentsOfDirectory(at: projectDir, includingPropertiesForKeys: nil) else {
+                    continue
+                }
+                for entry in entries {
+                    let stem = entry.deletingPathExtension().lastPathComponent
+                    if entry.pathExtension.lowercased() == "jsonl",
+                       WorkBuddyParser.deterministicUUID(for: stem) == sessionID {
+                        found.append(entry)
+                        let metaURL = entry.deletingPathExtension().appendingPathExtension("meta.json")
+                        if fm.fileExists(atPath: metaURL.path) { found.append(metaURL) }
+                        let subDir = projectDir.appending(path: stem)
+                        if fm.fileExists(atPath: subDir.path) { found.append(subDir) }
+                    }
+                }
+            }
+        }
+        return deduplicatedURLs(found)
     }
 
     private static func locateClaudeSourceURLs(sessionID: UUID, paths: SessionManagementPaths) -> [URL] {

@@ -468,6 +468,9 @@ private struct StatusBarCompactItem: Equatable {
                 resetAt: appStore.syncService?.latestCopilotResetAt
             )
             return StatusBarCompactItem(logoImageName: tool.menuBarIconName, fiveHourPercent: format(percent))
+        case .workbuddy:
+            let percent = appStore.syncService?.latestWorkBuddyQuota?.remainingPercent
+            return StatusBarCompactItem(logoImageName: tool.menuBarIconName, fiveHourPercent: format(percent))
         }
     }
 
@@ -527,6 +530,9 @@ private struct StatusBarClassicItem: Equatable {
                 resetAt: appStore.syncService?.latestCopilotResetAt
             )
             return StatusBarClassicItem(shortLabel: "CP", fiveHourText: format(percent), sevenDayText: nil)
+        case .workbuddy:
+            let percent = appStore.syncService?.latestWorkBuddyQuota?.remainingPercent
+            return StatusBarClassicItem(shortLabel: "WB", fiveHourText: format(percent), sevenDayText: nil)
         }
     }
 

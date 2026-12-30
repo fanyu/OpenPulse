@@ -78,7 +78,7 @@ struct SettingsView: View {
     }
 
     private var orderedTools: [Tool] {
-        Tool.orderedTools(from: toolOrderRaw)
+        Tool.orderedTools(from: toolOrderRaw).filter(\.supportsQuota)
     }
 
     private var needsLanguageRestart: Bool {
@@ -930,10 +930,11 @@ struct SettingsView: View {
 
     private func formatTintColor(for format: SessionSourceFormat) -> Color {
         switch format {
-        case .claudeProjects:   Tool.claudeCode.brandAccentColor(for: colorScheme)
-        case .codexHome:        Tool.codex.brandAccentColor(for: colorScheme)
-        case .antigravityBrain: Tool.antigravity.brandAccentColor(for: colorScheme)
-        case .piAgentSessions:  .accentColor
+        case .claudeProjects:    Tool.claudeCode.brandAccentColor(for: colorScheme)
+        case .codexHome:         Tool.codex.brandAccentColor(for: colorScheme)
+        case .antigravityBrain:  Tool.antigravity.brandAccentColor(for: colorScheme)
+        case .piAgentSessions:   .accentColor
+        case .workbuddyProjects: Tool.workbuddy.brandAccentColor(for: colorScheme)
         }
     }
 

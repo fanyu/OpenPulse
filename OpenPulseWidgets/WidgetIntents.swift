@@ -7,6 +7,7 @@ enum WidgetToolOption: String, AppEnum, Sendable {
     case claudeCode = "claude"
     case antigravity = "antigravity"
     case copilot = "copilot"
+    case workbuddy = "workbuddy"
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation {
         TypeDisplayRepresentation(name: "AI 工具")
@@ -18,6 +19,7 @@ enum WidgetToolOption: String, AppEnum, Sendable {
             .claudeCode: DisplayRepresentation(title: "Claude Code"),
             .antigravity: DisplayRepresentation(title: "Antigravity"),
             .copilot: DisplayRepresentation(title: "GitHub Copilot"),
+            .workbuddy: DisplayRepresentation(title: "WorkBuddy"),
         ]
     }
 
@@ -27,6 +29,7 @@ enum WidgetToolOption: String, AppEnum, Sendable {
         case .claudeCode: .claudeCode
         case .antigravity: .antigravity
         case .copilot: .copilot
+        case .workbuddy: .workbuddy
         }
     }
 }

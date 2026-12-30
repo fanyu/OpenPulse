@@ -291,14 +291,22 @@ struct MenuBarSettingsView: View {
                                     toolLiveQuotaBadge(tool: tool, item: item)
                                         .frame(width: 84, alignment: .trailing)
 
-                                    Toggle(tool.displayName, isOn: Binding(
-                                        get: { selectedTitleQuotaTools.contains(tool.rawValue) },
-                                        set: { setTitleQuotaToolEnabled(tool, $0) }
-                                    ))
-                                    .toggleStyle(.switch)
-                                    .controlSize(.small)
-                                    .labelsHidden()
-                                    .frame(width: 84, alignment: .center)
+                                    if tool.supportsMenuBarFiveHourDisplay {
+                                        Toggle(tool.displayName, isOn: Binding(
+                                            get: { selectedTitleQuotaTools.contains(tool.rawValue) },
+                                            set: { setTitleQuotaToolEnabled(tool, $0) }
+                                        ))
+                                        .toggleStyle(.switch)
+                                        .controlSize(.small)
+                                        .labelsHidden()
+                                        .frame(width: 84, alignment: .center)
+                                    } else {
+                                        Text("—")
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(.tertiary)
+                                            .frame(width: 84, alignment: .center)
+                                            .help("纯本地统计模式无云端剩余百分比，仅支持在下拉面板中展示")
+                                    }
 
                                     Toggle(tool.displayName, isOn: Binding(
                                         get: { !hiddenTools.contains(tool.rawValue) },
@@ -417,7 +425,15 @@ struct MenuBarSettingsView: View {
 
     @ViewBuilder
     private func toolLiveQuotaBadge(tool: Tool, item: MenuBarPreviewItem?) -> some View {
-        if let pct = item?.fiveHourPercent {
+        if !tool.supportsQuota {
+            let tint = tool.brandAccentColor(for: colorScheme)
+            Text("纯本地")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.10), in: Capsule())
+        } else if let pct = item?.fiveHourPercent {
             let tint = tool.brandAccentColor(for: colorScheme)
             Text("\(pct)%")
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
@@ -524,6 +540,9 @@ private struct MenuBarPreviewItem: Identifiable {
                 resetAt: appStore.syncService?.latestCopilotResetAt
             )
             return MenuBarPreviewItem(tool: .copilot, shortLabel: "CP", fiveHourPercent: pct, sevenDayPercent: nil)
+        case .workbuddy:
+            let pct = appStore.syncService?.latestWorkBuddyQuota?.remainingPercent
+            return MenuBarPreviewItem(tool: .workbuddy, shortLabel: "WB", fiveHourPercent: pct, sevenDayPercent: nil)
         }
     }
 }

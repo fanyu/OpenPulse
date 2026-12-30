@@ -38,6 +38,7 @@
 		53B41EF2F289023BE0D0F490 /* SessionManagementService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DDD8088C89C2F5E6F130085 /* SessionManagementService.swift */; };
 		53D49D6F25956BF2B18B0F28 /* QuotaSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DF20CAF4697E0E17E04B937 /* QuotaSnapshot.swift */; };
 		53EAB325695AECC108BBCAA6 /* QuotaProviderCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7BB5A0901586FF1CB5D1E94 /* QuotaProviderCardView.swift */; };
+		5D8527C8C15DAD429A703533 /* WorkBuddyParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92F0E82C52518B049BCB757 /* WorkBuddyParserTests.swift */; };
 		5E5248E69F836344E19E268A /* ToolAnalysisViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8918557F1ECC6689CA035E80 /* ToolAnalysisViews.swift */; };
 		624D2D84379E44EB97D4C49A /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E2568BDCE71036E1C946AF8 /* SwiftUI.framework */; };
 		62576FBA949602EE4F6F0B8F /* ClaudeCodeBridgeInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDD4CF2C5EDE7491AE3E099C /* ClaudeCodeBridgeInstaller.swift */; };
@@ -53,6 +54,7 @@
 		7C004E6EC2DBCB001E80E0A8 /* CopilotAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40AC44480FE7CED374FE367D /* CopilotAPIClient.swift */; };
 		7F794251235AF3A13250EED6 /* WidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 121871B5ED7A1501F6DC1077 /* WidgetIntents.swift */; };
 		872E15E1BCAA8B967F898D5E /* QuotaWidgetSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94131C07C9EBE04ED52BD076 /* QuotaWidgetSurface.swift */; };
+		8783A5147AD9E3A3E20F663D /* WorkBuddyParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6710C590EB39114626DB2A67 /* WorkBuddyParser.swift */; };
 		88E842D5D0DAFD92629A68D4 /* SQLite in Frameworks */ = {isa = PBXBuildFile; productRef = 20E251EA3ACA7A06A6007A56 /* SQLite */; };
 		89BF8D46FF5379EBDC21B8CE /* MenuBarSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75065533B7AD109887CAE561 /* MenuBarSettingsView.swift */; };
 		89CB652709B7AD494CADEB55 /* OAuthLoopbackSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B34440038AB8696805CCB365 /* OAuthLoopbackSupport.swift */; };
@@ -182,6 +184,7 @@
 		6199C9792DFBF87DE7D275A3 /* QuotaToolVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaToolVisuals.swift; sourceTree = "<group>"; };
 		61CD85C3F8BBB34FF33E71F5 /* ConsecutiveFailureGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsecutiveFailureGate.swift; sourceTree = "<group>"; };
 		62113CA5D975C1A71899C037 /* QuotaRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaRecord.swift; sourceTree = "<group>"; };
+		6710C590EB39114626DB2A67 /* WorkBuddyParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkBuddyParser.swift; sourceTree = "<group>"; };
 		68E6EF42CD4056BB2CD67C8F /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
 		6A0D3AFB99C2BE9881777C0C /* QuotaTimelineProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaTimelineProvider.swift; sourceTree = "<group>"; };
 		6D058DCA8091F77E73442094 /* LogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogView.swift; sourceTree = "<group>"; };
@@ -225,6 +228,7 @@
 		CDD4CF2C5EDE7491AE3E099C /* ClaudeCodeBridgeInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCodeBridgeInstaller.swift; sourceTree = "<group>"; };
 		D300FEA511990F4AFED88925 /* WindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowCoordinator.swift; sourceTree = "<group>"; };
 		E44DFE8B1FF414DC177BEF99 /* CommonUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonUI.swift; sourceTree = "<group>"; };
+		E92F0E82C52518B049BCB757 /* WorkBuddyParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkBuddyParserTests.swift; sourceTree = "<group>"; };
 		EB9652A2DAE18EAA213DE1BB /* CodexAccountStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexAccountStorageTests.swift; sourceTree = "<group>"; };
 		ED936F65D9199D96E4A199F2 /* QuotaAppStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaAppStoreTests.swift; sourceTree = "<group>"; };
 		F56934FD1CBADB7A8D9FE887 /* QuotaSnapshotBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaSnapshotBuilder.swift; sourceTree = "<group>"; };
@@ -418,6 +422,7 @@
 				1B000B01D6393DAD7166E79C /* CodexLocalQuotaFreshnessTests.swift */,
 				46B3675E70F8FE20C314691D /* DeskSnapshotBuilderTests.swift */,
 				A8895D0E9AD814AA0F842F2C /* MenuBarAccountSortingTests.swift */,
+				E92F0E82C52518B049BCB757 /* WorkBuddyParserTests.swift */,
 			);
 			path = OpenPulseTests;
 			sourceTree = "<group>";
@@ -542,6 +547,7 @@
 				1495475A35ED9D5528C01B35 /* ClaudeCodeParser.swift */,
 				2C9B26FE7E06E64EC6892CF3 /* CodexParser.swift */,
 				40AC44480FE7CED374FE367D /* CopilotAPIClient.swift */,
+				6710C590EB39114626DB2A67 /* WorkBuddyParser.swift */,
 			);
 			path = Parsers;
 			sourceTree = "<group>";
@@ -772,6 +778,7 @@
 				7196AC5A6482EFDDF6C53451 /* CodexLocalQuotaFreshnessTests.swift in Sources */,
 				BF06B609A4E880A4B563C576 /* DeskSnapshotBuilderTests.swift in Sources */,
 				9F70E0A3301F83DBF492CF24 /* MenuBarAccountSortingTests.swift in Sources */,
+				5D8527C8C15DAD429A703533 /* WorkBuddyParserTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -839,6 +846,7 @@
 				15AC55FA0DD8FAE2E6ACD525 /* ToolSyncState.swift in Sources */,
 				0FDD15454877FF1BB808BA5E /* TrendsView.swift in Sources */,
 				FE99542E14E79742B1569A6B /* WindowCoordinator.swift in Sources */,
+				8783A5147AD9E3A3E20F663D /* WorkBuddyParser.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

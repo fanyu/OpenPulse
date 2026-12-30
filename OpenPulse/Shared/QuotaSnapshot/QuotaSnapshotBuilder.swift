@@ -18,6 +18,7 @@ enum QuotaSnapshotBuilder {
         var copilotSnapshots: [String: CopilotSnapshot]?
         var copilotResetAt: Date?
         var copilotPlan: String?
+        var workbuddyQuota: WorkBuddyQuotaSnapshot?
         var fallbackQuotas: [ToolQuota]
 
         init(
@@ -36,6 +37,7 @@ enum QuotaSnapshotBuilder {
             copilotSnapshots: [String: CopilotSnapshot]? = nil,
             copilotResetAt: Date? = nil,
             copilotPlan: String? = nil,
+            workbuddyQuota: WorkBuddyQuotaSnapshot? = nil,
             fallbackQuotas: [ToolQuota] = []
         ) {
             self.now = now
@@ -53,6 +55,7 @@ enum QuotaSnapshotBuilder {
             self.copilotSnapshots = copilotSnapshots
             self.copilotResetAt = copilotResetAt
             self.copilotPlan = copilotPlan
+            self.workbuddyQuota = workbuddyQuota
             self.fallbackQuotas = fallbackQuotas
         }
     }
@@ -72,6 +75,8 @@ enum QuotaSnapshotBuilder {
                 card = buildAntigravityCard(from: input)
             case .copilot:
                 card = buildCopilotCard(from: input)
+            case .workbuddy:
+                card = buildWorkBuddyCard(from: input)
             }
             if let card, card.hasData {
                 cards.append(card)
@@ -576,6 +581,87 @@ enum QuotaSnapshotBuilder {
 
         if let fallback = bestFallbackQuota(for: .copilot, in: input.fallbackQuotas) {
             return makeFallbackCard(tool: .copilot, quota: fallback, windowLabel: "月度", title: "Copilot 余量", now: now)
+        }
+
+        return nil
+    }
+
+    // MARK: - WorkBuddy
+
+    private static func buildWorkBuddyCard(from input: Input) -> ToolQuotaCardSnapshot? {
+        let now = input.now
+
+        if let wb = input.workbuddyQuota {
+            let isExpired = wb.resetAt.map { $0 <= now } ?? false
+            let summaryText = "\(WorkBuddyQuotaSnapshot.formatCredits(wb.generalRemainingCredits))/\(WorkBuddyQuotaSnapshot.formatCredits(wb.generalTotalCredits))"
+            let mainWindow = QuotaWindowSnapshot(
+                id: "credits",
+                shortLabel: "积分",
+                title: String(localized: "通用积分"),
+                remainingPercent: wb.remainingPercent,
+                fraction: wb.remainingFraction,
+                resetAt: wb.resetAt,
+                detailText: summaryText
+            )
+            var rows: [QuotaMetricRowSnapshot] = [
+                QuotaMetricRowSnapshot(
+                    id: "general",
+                    title: String(localized: "通用积分"),
+                    shortTitle: String(localized: "积分"),
+                    windows: [mainWindow]
+                )
+            ]
+            for group in wb.visibleGroups {
+                let detail = "\(WorkBuddyQuotaSnapshot.formatCredits(group.remaining))/\(WorkBuddyQuotaSnapshot.formatCredits(group.total))"
+                let window = QuotaWindowSnapshot(
+                    id: group.kind,
+                    shortLabel: group.displayName,
+                    title: group.displayName,
+                    remainingPercent: group.remainingPercent,
+                    fraction: group.remainingFraction,
+                    resetAt: group.isExclusive ? nil : wb.resetAt,
+                    detailText: detail
+                )
+                rows.append(
+                    QuotaMetricRowSnapshot(
+                        id: group.kind,
+                        title: group.displayName,
+                        shortTitle: group.displayName,
+                        windows: [window]
+                    )
+                )
+            }
+
+            let status = QuotaHealthStatus.resolve(
+                fraction: wb.remainingFraction,
+                isStale: isExpired
+            )
+            let account = QuotaAccountSnapshot(
+                id: "workbuddy",
+                title: wb.accountLabel ?? "WorkBuddy",
+                planBadge: wb.planDisplayName,
+                isPaid: wb.isPaidUser,
+                isCurrent: true,
+                rows: rows
+            )
+
+            return ToolQuotaCardSnapshot(
+                tool: .workbuddy,
+                updatedAt: wb.fetchedAt,
+                planBadge: wb.planDisplayName,
+                primaryPercent: wb.remainingPercent,
+                primaryFraction: wb.remainingFraction,
+                primaryWindowLabel: String(localized: "积分"),
+                primaryResetAt: wb.resetAt,
+                status: status,
+                aggregateRows: rows,
+                accounts: [account],
+                footnote: summaryText
+            )
+        }
+
+        if let fallback = bestFallbackQuota(for: .workbuddy, in: input.fallbackQuotas) {
+            return makeFallbackCard(tool: .workbuddy, quota: fallback, windowLabel: String(localized: "积分"), title: String(localized: "WorkBuddy 积分"), now: now)
         }
 
         return nil

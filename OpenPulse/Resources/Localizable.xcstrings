@@ -8656,7 +8656,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No records"
+            "value": "No records yet"
           }
         },
         "zh-Hans": {
@@ -13829,6 +13829,710 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认每 %@"
+          }
+        }
+      }
+    },
+    "默认仅手动点击刷新云端积分总额与余量（绝不刷新或改写本地登录态），同时只读统计本地会话消耗。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manually refresh cloud credit totals on demand (never refreshes or modifies local sign-in tokens), while tracking local session usage read-only."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认仅手动点击刷新云端积分总额与余量（绝不刷新或改写本地登录态），同时只读统计本地会话消耗。"
+          }
+        }
+      }
+    },
+    "保守模式额度与本地用量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conservative Quota & Local Usage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保守模式额度与本地用量"
+          }
+        }
+      }
+    },
+    "默认关闭后台轮询，仅在你手动点击刷新时向官方计费接口发只读请求；绝不刷新或改写本地 Token。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background polling is off by default. Sends read-only billing requests only when you click Refresh, and never refreshes or modifies local tokens."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭后台轮询，仅在你手动点击刷新时向官方计费接口发只读请求；绝不刷新或改写本地 Token。"
+          }
+        }
+      }
+    },
+    "通用积分余量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General Credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用积分余量"
+          }
+        }
+      }
+    },
+    "通用积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General Credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用积分"
+          }
+        }
+      }
+    },
+    "积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "积分"
+          }
+        }
+      }
+    },
+    "周期重置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cycle Reset"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "周期重置"
+          }
+        }
+      }
+    },
+    "刷新策略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新策略"
+          }
+        }
+      }
+    },
+    "仅手动刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅手动刷新"
+          }
+        }
+      }
+    },
+    "手动刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动刷新"
+          }
+        }
+      }
+    },
+    "只读登录态": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-Only Auth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只读登录态"
+          }
+        }
+      }
+    },
+    "绝不刷新 Token": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Token Refresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绝不刷新 Token"
+          }
+        }
+      }
+    },
+    "本地今日用量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today’s Local Usage"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地今日用量"
+          }
+        }
+      }
+    },
+    "%lld 会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sessions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 会话"
+          }
+        }
+      }
+    },
+    "本地 %lld 会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld local sessions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 %lld 会话"
+          }
+        }
+      }
+    },
+    "%lld 会话 · %@ 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sessions · %@ credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 会话 · %@ 积分"
+          }
+        }
+      }
+    },
+    "尚未拉取云端余额。点击右侧「刷新额度」读取当前剩余积分、总额度与周期重置时间。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud balance not fetched yet. Click Refresh Quota to fetch remaining credits, total allowance, and reset time."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未拉取云端余额。点击右侧「刷新额度」读取当前剩余积分、总额度与周期重置时间。"
+          }
+        }
+      }
+    },
+    "上次刷新 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次刷新 %@"
+          }
+        }
+      }
+    },
+    "当前为保守手动刷新模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Refresh Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前为保守手动刷新模式"
+          }
+        }
+      }
+    },
+    "启动时不自动请求云端接口，点击刷新读取剩余总额与周期重置时间。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skips remote requests on launch. Click Refresh to fetch remaining credits and cycle reset time."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动时不自动请求云端接口，点击刷新读取剩余总额与周期重置时间。"
+          }
+        }
+      }
+    },
+    "保守模式：点击手动拉取总额与余量": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual mode: click to fetch credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保守模式：点击手动拉取总额与余量"
+          }
+        }
+      }
+    },
+    "手动刷新 WorkBuddy 额度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh WorkBuddy quota"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动刷新 WorkBuddy 额度"
+          }
+        }
+      }
+    },
+    "本地今日 %@ 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local today %@ credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地今日 %@ 积分"
+          }
+        }
+      }
+    },
+    "本月 %@ 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Month %@ credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本月 %@ 积分"
+          }
+        }
+      }
+    },
+    "今日 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日 %@"
+          }
+        }
+      }
+    },
+    "今日 %@ 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today %@ credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日 %@ 积分"
+          }
+        }
+      }
+    },
+    "%@ / %@ 积分 · %@ 刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ / %@ credits · Updated %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ / %@ 积分 · %@ 刷新"
+          }
+        }
+      }
+    },
+    "%@/%@ 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@/%@ credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@/%@ 积分"
+          }
+        }
+      }
+    },
+    "%lld / %lld 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld / %lld credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld / %lld 积分"
+          }
+        }
+      }
+    },
+    "%lld/%lld 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld/%lld credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld/%lld 积分"
+          }
+        }
+      }
+    },
+    "WorkBuddy 积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WorkBuddy Credits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WorkBuddy 积分"
+          }
+        }
+      }
+    },
+    "套餐基础": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan Base"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐基础"
+          }
+        }
+      }
+    },
+    "套餐赠送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan Bonus"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套餐赠送"
+          }
+        }
+      }
+    },
+    "加量包": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add-on"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加量包"
+          }
+        }
+      }
+    },
+    "权益积分": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benefits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "权益积分"
+          }
+        }
+      }
+    },
+    "专属模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model Exclusive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "专属模型"
+          }
+        }
+      }
+    },
+    "纯本地": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯本地"
+          }
+        }
+      }
+    },
+    "纯本地统计模式无云端剩余百分比，仅支持在下拉面板中展示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local-only mode has no cloud remaining percentage and is only shown in the popover."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯本地统计模式无云端剩余百分比，仅支持在下拉面板中展示"
+          }
+        }
+      }
+    },
+    "WorkBuddy / CodeBuddy JSONL": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WorkBuddy / CodeBuddy JSONL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WorkBuddy / CodeBuddy JSONL"
+          }
+        }
+      }
+    },
+    "未在本地找到 WorkBuddy / CodeBuddy 登录态文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local WorkBuddy or CodeBuddy sign-in file found."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在本地找到 WorkBuddy / CodeBuddy 登录态文件"
+          }
+        }
+      }
+    },
+    "本地 WorkBuddy 登录态已加密（5.6+），无法读取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local WorkBuddy sign-in is encrypted (5.6+) and cannot be read."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 WorkBuddy 登录态已加密（5.6+），无法读取"
+          }
+        }
+      }
+    },
+    "本地登录态已过期，请先在 WorkBuddy / CodeBuddy 客户端中激活以自动刷新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local session expired. Open WorkBuddy or CodeBuddy to refresh it automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地登录态已过期，请先在 WorkBuddy / CodeBuddy 客户端中激活以自动刷新"
+          }
+        }
+      }
+    },
+    "账号触发异常风控限制，已停止请求": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account restricted due to unusual activity; requests stopped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账号触发异常风控限制，已停止请求"
+          }
+        }
+      }
+    },
+    "WorkBuddy 额度查询失败：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WorkBuddy quota fetch failed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WorkBuddy 额度查询失败：%@"
           }
         }
       }

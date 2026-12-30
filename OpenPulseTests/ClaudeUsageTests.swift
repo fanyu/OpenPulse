@@ -93,11 +93,11 @@ struct MenuBarTitleQuotaTests {
     func compactAndVerticalShowAllSupportedToolsWhenUnconfigured() {
         #expect(
             Tool.menuBarTitleQuotaTools(displayStyle: "compact", titleQuotaToolsRaw: nil, toolOrderRaw: nil)
-                == [.codex, .claudeCode, .copilot, .antigravity]
+                == [.codex, .claudeCode, .copilot, .antigravity, .workbuddy]
         )
         #expect(
             Tool.menuBarTitleQuotaTools(displayStyle: "vertical", titleQuotaToolsRaw: nil, toolOrderRaw: nil)
-                == [.codex, .claudeCode, .copilot, .antigravity]
+                == [.codex, .claudeCode, .copilot, .antigravity, .workbuddy]
         )
         #expect(
             Tool.menuBarTitleQuotaTools(displayStyle: "classic", titleQuotaToolsRaw: nil, toolOrderRaw: nil)
@@ -114,12 +114,12 @@ struct MenuBarTitleQuotaTests {
             tool: .codex,
             isEnabled: false
         )
-        #expect(updated == "claude,copilot,antigravity")
+        #expect(updated == "claude,copilot,antigravity,workbuddy")
 
         for style in ["compact", "vertical", "classic"] {
             #expect(
                 Tool.menuBarTitleQuotaTools(displayStyle: style, titleQuotaToolsRaw: updated, toolOrderRaw: nil)
-                    == [.claudeCode, .copilot, .antigravity]
+                    == [.claudeCode, .copilot, .antigravity, .workbuddy]
             )
         }
     }
@@ -683,6 +683,7 @@ struct LocalQuotaRefreshRegressionTests {
             claudeParser: ClaudeCodeParser(claudeDir: fixture.root.appending(path: "claude")),
             codexParser: CodexParser(codexDir: fixture.root.appending(path: "codex")),
             antigravityParser: parser,
+            workbuddyParser: WorkBuddyParser(projectRoots: [fixture.root.appending(path: "workbuddy/projects")]),
             cacheDefaults: fixture.defaults,
             postRefresh: { _ in publications += 1 }
         )
@@ -768,7 +769,8 @@ struct LocalQuotaRefreshRegressionTests {
         )
         let codexParser = CodexParser(codexDir: fixture.root.appending(path: "codex"))
         let antigravityParser = AntigravityParser(brainDir: fixture.root.appending(path: "brain"), accountService: nil)
-        return DataSyncService(modelContainer: fixture.container, codexAccountService: CodexAccountService(), quotaSnapshotPublisher: nil, restoreCachedSnapshots: restoreCachedSnapshots, sessionScanningActive: sessionScanningActive, claudeParser: parser, codexParser: codexParser, antigravityParser: antigravityParser, cacheDefaults: fixture.defaults, postRefresh: postRefresh, antigravityQuotaFetch: antigravityQuotaFetch)
+        let workbuddyParser = WorkBuddyParser(projectRoots: [fixture.root.appending(path: "workbuddy/projects")])
+        return DataSyncService(modelContainer: fixture.container, codexAccountService: CodexAccountService(), quotaSnapshotPublisher: nil, restoreCachedSnapshots: restoreCachedSnapshots, sessionScanningActive: sessionScanningActive, claudeParser: parser, codexParser: codexParser, antigravityParser: antigravityParser, workbuddyParser: workbuddyParser, cacheDefaults: fixture.defaults, postRefresh: postRefresh, antigravityQuotaFetch: antigravityQuotaFetch)
     }
 
     private func writeAntigravityTask(_ fixture: Fixture, id: UUID) throws {

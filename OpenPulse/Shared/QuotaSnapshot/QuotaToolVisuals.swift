@@ -33,6 +33,7 @@ extension Tool {
         case .claudeCode: "Claude"
         case .copilot: "Copilot"
         case .antigravity: "Antigravity"
+        case .workbuddy: "WorkBuddy"
         }
     }
 
@@ -54,6 +55,10 @@ extension Tool {
             return colorScheme == .dark
                 ? Color(red: 0.35, green: 0.63, blue: 1.00)
                 : Color(red: 0.12, green: 0.42, blue: 0.88)
+        case .workbuddy:
+            return colorScheme == .dark
+                ? Color(red: 0.08, green: 0.84, blue: 0.68)
+                : Color(red: 0.02, green: 0.64, blue: 0.50)
         }
     }
 }
